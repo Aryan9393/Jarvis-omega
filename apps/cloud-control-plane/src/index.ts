@@ -16,20 +16,22 @@ async function proxyDashboard(origin: string, pathname: string, ctx: ExecutionCo
   const cache = caches.default;
   const target = origin.replace(/\/$/, "") + (pathname === "/" ? "/index.html" : pathname);
   const key = new Request(target);
-  const hit = await cache.match(key);
-  if (hit) return hit;
-  let res = await fetch(target, { cf: { cacheTtl: 300 } } as RequestInit);
-  if (res.status === 404 && !/\.[a-z0-9]+$/i.test(pathname)) res = await fetch(origin.replace(/\/$/, "") + "/index.html");
   const isIndex = !/\/assets\//.test(pathname);
-  // Raw file hosts send text/plain; derive the real type from the extension.
-  const ext = (/\.([a-z0-9]+)$/i.exec(res.url || target)?.[1] ?? "html").toLowerCase();
+  // Raw GitHub responses can be cached as text/plain with a restrictive CSP.
+  // Always rebuild our own response headers, including on cache hits.
+  const ext = (/\.([a-z0-9]+)$/i.exec(pathname === "/" ? "/index.html" : pathname)?.[1] ?? "html").toLowerCase();
   const TYPES: Record<string, string> = { html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8",
     svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", webp: "image/webp", ico: "image/x-icon", json: "application/json", woff2: "font/woff2" };
-  const out = new Response(res.body, { status: res.status, headers: {
+  const asDashboardResponse = (res: Response) => new Response(res.body, { status: res.status, headers: {
     "content-type": TYPES[ext] ?? "application/octet-stream",
     "cache-control": isIndex ? "no-cache" : "public, max-age=31536000, immutable",
     "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
   } });
+  const hit = await cache.match(key);
+  if (hit) return asDashboardResponse(hit);
+  let res = await fetch(target, { cf: { cacheTtl: 300 } } as RequestInit);
+  if (res.status === 404 && !/\.[a-z0-9]+$/i.test(pathname)) res = await fetch(origin.replace(/\/$/, "") + "/index.html");
+  const out = asDashboardResponse(res);
   if (res.ok && !isIndex) ctx.waitUntil(cache.put(key, out.clone()));
   return out;
 }

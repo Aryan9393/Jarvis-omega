@@ -4,7 +4,7 @@
 ;         Cloud connectivity → Automatic startup → Agent initialization → Finished
 
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "1.2.1"
 #endif
 #ifndef DefaultApiUrl
   #define DefaultApiUrl ""

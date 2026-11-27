@@ -4,7 +4,7 @@
 ; Build: iscc /DAppVersion=1.1.0 cleaner.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "1.2.1"
 #endif
 
 [Setup]

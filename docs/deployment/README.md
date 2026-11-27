@@ -6,8 +6,9 @@
   `https://jarvis-omega-control.jarvis-omega-2c17ab.workers.dev`, cron `* * * * *`, D1 `jarvis-omega`
   (`ed2f5f85-3987-404a-8da4-7527f83e7833`). The `MASTER_KEY` secret (which encrypts device keys at rest) was
   generated inside Cloudflare and has never been stored anywhere else.
-- **Dashboard** built by GitHub Actions to GitHub Pages. The Worker serves it from its own origin by proxying
-  `DASHBOARD_ORIGIN`, so the command center and the API share one address.
+- **Dashboard** built by GitHub Actions to the `dashboard` branch. The Worker deployment embeds the dashboard
+  assets and serves them with correct HTML/JS/CSS content types at the same origin as the API. `DASHBOARD_ORIGIN`
+  remains available as a fallback if a Worker was built without embedded assets.
 - **Installer** built on `windows-latest` by the `windows` job, then smoke-tested: silent install, startup task
   registered, agent running, uninstall removes everything.
 

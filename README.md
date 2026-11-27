@@ -39,6 +39,9 @@ Browser (any device)                Cloudflare (free tier)                     E
 
 ## Version 1.2 update
 
+Patch **1.2.1** also fixes raw HTML appearing in browsers when a dashboard proxy returns GitHub's `text/plain` response.
+The Cloudflare build now embeds the dashboard in the Worker, with a normalized MIME-safe fallback proxy.
+
 - Installer now offers **Codex or Claude**. Codex uses ChatGPT sign-in. For Claude, select it during setup and add
   the Anthropic API key via the local tray **Credential Vault** (`anthropic.com` as the domain, any username, key as password).
   The API key never goes to the dashboard. Change the provider later on the PC using `agent.cjs init --provider claude`
