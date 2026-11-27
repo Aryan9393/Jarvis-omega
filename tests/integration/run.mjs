@@ -95,12 +95,13 @@ await step("cloud AI is account-protected and has an explicit OAuth setup state"
   const status = await http("GET", "/api/ai/status", { token });
   assert.equal(status.status, 200, JSON.stringify(status.data));
   assert.equal(status.data.connected, false);
+  assert.equal(status.data.enabled, false);
   if (!status.data.configured) {
     const start = await http("POST", "/api/ai/connect/start", { token });
     assert.equal(start.status, 503, "the hosted OAuth client cannot be invented");
   }
   const noToken = await http("GET", "/api/ai/models", { token });
-  assert.equal(noToken.status, 409, "model access requires a connected ChatGPT account");
+  assert.equal(noToken.status, 409, "model access requires a connected cloud AI account");
 });
 
 for (const [name, os] of [["MAIN-PC", "Windows 11 Pro 24H2"], ["HOME-LAPTOP", "Windows 11 Home 24H2"], ["WORKSTATION", "Windows 11 Pro for Workstations"]]) {

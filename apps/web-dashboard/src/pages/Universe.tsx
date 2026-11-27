@@ -27,7 +27,7 @@ export function Universe() {
   const [selected, setSelected] = useState<string | null>(null);
   const [openTask, setOpenTask] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [brain, setBrain] = useState<"cloud" | "device">("device");
+  const [brain, setBrain] = useState<"cloud" | "device">("cloud");
   const [cloudModel, setCloudModel] = useState("");
   const voiceTasks = useRef(new Set<string>());
   const spokenFor = useRef(new Set<string>());
@@ -57,7 +57,7 @@ export function Universe() {
     setSending(true); setFlash(null);
     try {
       if (brain === "cloud") {
-        if (!aiQ.data?.enabled || !cloudModel) throw new Error("Connect ChatGPT in Settings to use the cloud brain.");
+        if (!aiQ.data?.enabled || !cloudModel) throw new Error("The dashboard needs an approved ChatGPT OAuth client configured on Cloudflare and a completed sign-in in Settings. Local Codex sign-in is separate.");
         const r = await Api.aiChat({ prompt: text, model: cloudModel, history: [], allowSensitive: false });
         setFlash({ text: r.dispatched.length ? `${r.reply} · ${r.dispatched.length} action(s) queued — check Tasks.` : r.reply });
         if (source === "voice") voice.speak(r.reply);
@@ -239,7 +239,7 @@ export function Universe() {
           <span>Try</span>
           {["Which PCs are online?", "Check system health", "Show my recent tasks"].map((q) => <button type="button" key={q}
             onClick={() => { setPrompt(q); document.getElementById("u-cmd")?.focus(); }}>{q}</button>)}
-          {brain === "cloud" && !aiQ.data?.enabled && <button type="button" className="u-connect" onClick={() => nav("/settings")}>Connect ChatGPT ↗</button>}
+          {brain === "cloud" && !aiQ.data?.enabled && <button type="button" className="u-connect" onClick={() => nav("/settings")}>Connect dashboard AI ↗</button>}
         </div>
       </div>
 

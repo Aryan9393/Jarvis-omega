@@ -25,6 +25,19 @@ export function ps(script: string, timeoutMs = 20_000): Promise<string> {
 /** Escape a value for a single-quoted PowerShell string literal. */
 export const psq = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
+/** Desktop dialogs run in an STA PowerShell process. Unlike background helpers, they
+ * cannot use -NonInteractive: their explicit on-screen buttons must stay clickable.
+ */
+function psInteractive(script: string, timeoutMs = 40_000): Promise<string> {
+  if (!IS_WIN) return Promise.reject(new Error("An interactive Windows desktop is required"));
+  return new Promise((resolve, reject) => {
+    const encoded = Buffer.from(`$ErrorActionPreference='Stop';${script}`, "utf16le").toString("base64");
+    execFile("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      { windowsHide: true, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
+      (err, stdout, stderr) => err ? reject(new Error((stderr || err.message).trim().slice(0, 600))) : resolve(stdout.trim()));
+  });
+}
+
 // ---------------- applications ----------------
 export interface AppEntry { name: string; appId: string }
 
@@ -325,6 +338,49 @@ export async function showMessage(title: string, body: string): Promise<void> {
   ps(script, 3600_000).catch(() => undefined);
 }
 
+/** Show an actual WinForms popup and confirm its Shown event before reporting success.
+ * An earlier fire-and-forget helper marked messages delivered even when PowerShell failed.
+ */
+export async function showMessageConfirmed(title: string, body: string): Promise<void> {
+  if (!IS_WIN) throw new Error("On-screen messages are only supported on Windows");
+  const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;` +
+    `[System.Windows.Forms.Application]::EnableVisualStyles();` +
+    `$f=New-Object System.Windows.Forms.Form;$f.Text=${psq(title)};$f.Size=[System.Drawing.Size]::new(490,240);` +
+    `$f.StartPosition='CenterScreen';$f.TopMost=$true;$f.ShowInTaskbar=$true;` +
+    `$f.BackColor=[System.Drawing.Color]::FromArgb(7,17,32);$f.ForeColor=[System.Drawing.Color]::White;` +
+    `$f.FormBorderStyle='FixedDialog';$f.MaximizeBox=$false;$f.MinimizeBox=$false;` +
+    `$h=New-Object System.Windows.Forms.Label;$h.Text=${psq(title)};$h.AutoSize=$true;` +
+    `$h.Location=[System.Drawing.Point]::new(20,16);$h.Font=[System.Drawing.Font]::new('Segoe UI',14,[System.Drawing.FontStyle]::Bold);` +
+    `$h.ForeColor=[System.Drawing.Color]::Cyan;$f.Controls.Add($h);` +
+    `$l=New-Object System.Windows.Forms.Label;$l.Text=${psq(body)};$l.Location=[System.Drawing.Point]::new(20,58);` +
+    `$l.Size=[System.Drawing.Size]::new(438,108);$l.Font=[System.Drawing.Font]::new('Segoe UI',11);$f.Controls.Add($l);` +
+    `$b=New-Object System.Windows.Forms.Button;$b.Text='Dismiss';$b.Location=[System.Drawing.Point]::new(355,170);` +
+    `$b.Size=[System.Drawing.Size]::new(100,32);$b.Add_Click({$f.Close()});$f.Controls.Add($b);` +
+    `$timer=New-Object System.Windows.Forms.Timer;$timer.Interval=120000;$timer.Add_Tick({$f.Close()});$timer.Start();` +
+    `$f.Add_Shown({$f.Activate();[Console]::Out.WriteLine('JARVIS_MESSAGE_VISIBLE');[Console]::Out.Flush()});` +
+    `[void]$f.ShowDialog();$timer.Dispose();$f.Dispose()`;
+  const encoded = Buffer.from(`$ErrorActionPreference='Stop';${script}`, "utf16le").toString("base64");
+  return new Promise((resolve, reject) => {
+    const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let delivered = false; let out = ""; let err = "";
+    const timeout = setTimeout(() => {
+      if (delivered) return;
+      child.kill(); reject(new Error("Message dialog could not open on the interactive Windows desktop"));
+    }, 12000);
+    child.stdout.on("data", (d: Buffer) => {
+      out = (out + d.toString()).slice(-4096);
+      if (!delivered && out.includes("JARVIS_MESSAGE_VISIBLE")) { delivered = true; clearTimeout(timeout); resolve(); }
+    });
+    child.stderr.on("data", (d: Buffer) => { err = (err + d.toString()).slice(-2000); });
+    child.once("error", (e) => { clearTimeout(timeout); if (!delivered) reject(e); });
+    child.once("close", (code) => {
+      clearTimeout(timeout);
+      if (!delivered) reject(new Error(`Message dialog failed (${code}): ${err.trim() || "not displayed"}`));
+    });
+  });
+}
+
 // ---------------- screen capture ----------------
 /** Require approval on the actual Windows desktop before a remote screenshot is allowed. */
 export async function requestScreenConsent(): Promise<boolean> {
@@ -348,6 +404,38 @@ export async function requestScreenConsent(): Promise<boolean> {
   catch { return false; }
 }
 
+/** An interactive approval dialog with explicit Yes/No. PowerShell failures are
+ * surfaced to the dashboard, rather than being misreported as a user's denial.
+ */
+export async function requestScreenConsentDetailed(): Promise<boolean> {
+  if (!IS_WIN) throw new Error("Screen approval requires Windows");
+  const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;` +
+    `$f=New-Object System.Windows.Forms.Form;$f.Text='JARVIS - Screen sharing approval';` +
+    `$f.Size=[System.Drawing.Size]::new(505,235);$f.StartPosition='CenterScreen';$f.TopMost=$true;` +
+    `$f.ShowInTaskbar=$true;$f.BackColor=[System.Drawing.Color]::FromArgb(7,17,32);` +
+    `$f.ForeColor=[System.Drawing.Color]::White;$f.FormBorderStyle='FixedDialog';` +
+    `$f.MaximizeBox=$false;$f.MinimizeBox=$false;` +
+    `$label=New-Object System.Windows.Forms.Label;` +
+    `$label.Text='Your JARVIS dashboard is asking to view this screen. Allow viewing for 10 minutes?';` +
+    `$label.Location=[System.Drawing.Point]::new(20,20);$label.Size=[System.Drawing.Size]::new(450,90);` +
+    `$label.Font=[System.Drawing.Font]::new('Segoe UI',12);$f.Controls.Add($label);` +
+    `$yes=New-Object System.Windows.Forms.Button;$yes.Text='Allow 10 minutes';` +
+    `$yes.Location=[System.Drawing.Point]::new(292,125);$yes.Size=[System.Drawing.Size]::new(170,36);` +
+    `$yes.Add_Click({$f.DialogResult=[System.Windows.Forms.DialogResult]::Yes;$f.Close()});$f.Controls.Add($yes);` +
+    `$no=New-Object System.Windows.Forms.Button;$no.Text='Deny';` +
+    `$no.Location=[System.Drawing.Point]::new(182,125);$no.Size=[System.Drawing.Size]::new(100,36);` +
+    `$no.Add_Click({$f.DialogResult=[System.Windows.Forms.DialogResult]::No;$f.Close()});$f.Controls.Add($no);` +
+    `$f.CancelButton=$no;` +
+    `$timer=New-Object System.Windows.Forms.Timer;$timer.Interval=30000;` +
+    `$timer.Add_Tick({$f.DialogResult=[System.Windows.Forms.DialogResult]::No;$f.Close()});$timer.Start();` +
+    `$f.Add_Shown({$f.Activate()});` +
+    `$choice=$f.ShowDialog();$timer.Stop();$timer.Dispose();$f.Dispose();` +
+    `[Console]::Out.Write($choice -eq [System.Windows.Forms.DialogResult]::Yes)`;
+  const result = (await psInteractive(script, 40_000)).trim().toLowerCase();
+  if (result !== "true" && result !== "false") throw new Error("Screen approval dialog did not return a valid response");
+  return result === "true";
+}
+
 /** Capture the virtual screen to a PNG and return it base64-encoded. Shows a brief on-screen indicator first. */
 export async function captureScreen(maxWidth = 1280): Promise<string> {
   if (!IS_WIN) throw new Error("Screen capture is only available on Windows");
@@ -360,6 +448,31 @@ export async function captureScreen(maxWidth = 1280): Promise<string> {
     `$ms=New-Object IO.MemoryStream;$bmp.Save($ms,[Drawing.Imaging.ImageFormat]::Png);` +
     `[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))`;
   return ps(script, 30_000);
+}
+
+/** JPEG preview small enough for the control plane's bounded task-result field.
+ * The full-resolution PNG function above is retained for local integrations.
+ */
+export async function captureDashboardScreen(): Promise<{ base64: string; mime: "image/jpeg" }> {
+  if (!IS_WIN) throw new Error("Screen capture is only available on Windows");
+  const script = `Add-Type -AssemblyName System.Windows.Forms,System.Drawing;` +
+    `$bounds=[System.Windows.Forms.SystemInformation]::VirtualScreen;` +
+    `$bmp=[System.Drawing.Bitmap]::new($bounds.Width,$bounds.Height);` +
+    `$graphics=[System.Drawing.Graphics]::FromImage($bmp);` +
+    `$graphics.CopyFromScreen($bounds.Location,[System.Drawing.Point]::Empty,$bounds.Size);$graphics.Dispose();` +
+    `$maxWidth=960;if($bmp.Width -gt $maxWidth){` +
+    `$newHeight=[int]($bmp.Height*$maxWidth/$bmp.Width);$small=[System.Drawing.Bitmap]::new($maxWidth,$newHeight);` +
+    `$g2=[System.Drawing.Graphics]::FromImage($small);$g2.DrawImage($bmp,0,0,$maxWidth,$newHeight);` +
+    `$g2.Dispose();$bmp.Dispose();$bmp=$small};` +
+    `$jpeg=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object {$_.MimeType -eq 'image/jpeg'} | Select-Object -First 1;` +
+    `$params=[System.Drawing.Imaging.EncoderParameters]::new(1);` +
+    `$params.Param[0]=[System.Drawing.Imaging.EncoderParameter]::new([System.Drawing.Imaging.Encoder]::Quality,[long]48);` +
+    `$stream=[System.IO.MemoryStream]::new();$bmp.Save($stream,$jpeg,$params);` +
+    `[Console]::Out.Write([Convert]::ToBase64String($stream.ToArray()));` +
+    `$stream.Dispose();$params.Dispose();$bmp.Dispose()`;
+  const base64 = await ps(script, 30_000);
+  if (base64.length > 300_000) throw new Error("Screen image exceeds the dashboard transfer limit; try a smaller display resolution");
+  return { base64, mime: "image/jpeg" };
 }
 
 /** Briefly flash a small "JARVIS is viewing this screen" banner, so capture is never silent. */

@@ -41,14 +41,15 @@ export function CloudAI() {
   };
 
   return (
-    <Layout title="Cloud AI · ChatGPT / Codex models" right={<Link to="/settings" className="btn ghost sm">Connection settings</Link>}>
+    <Layout title="Cloud AI · Online dashboard brain" right={<Link to="/settings" className="btn ghost sm">Connection settings</Link>}>
       <div className="grid-2" style={{ gridTemplateColumns: "minmax(0, 1fr) 280px" }}>
         <div className="panel">
           <div className="panel-title">JARVIS · cloud intelligence <span className="right">{status.data?.enabled ? "CONNECTED" : "DISCONNECTED"}</span></div>
           {!status.data?.enabled ? <div className="empty">
-            {!status.data?.configured ? "Your approved hosted OAuth client ID has not been configured on Cloudflare." :
-              status.data?.connected ? "ChatGPT signed in, but permission to use your plan was not granted." : "Connect ChatGPT once in Settings. The Windows PCs do not need individual Codex logins for cloud AI."}
-            <div style={{ marginTop: 14 }}><Link className="btn" to="/settings">Configure ChatGPT connection</Link></div>
+            {status.data?.connected ? "ChatGPT signed in, but plan usage permission was not granted. Reconnect and approve the cloud AI scopes." :
+              status.data?.configured ? "The hosted OAuth client is ready. Sign in to ChatGPT once in Settings; the connected Windows PCs do not need local Codex sign-ins." :
+                "Cloudflare has no approved OpenAI OAuth client ID. Configure the approved hosted-app client in the Worker first, then sign in on this dashboard. Windows Codex login cannot substitute for this."}
+            <div style={{ marginTop: 14 }}><Link className="btn" to="/settings">Connect dashboard AI</Link></div>
           </div> : <>
             <div className="row" style={{ marginBottom: 14 }}>
               <label className="note" htmlFor="ai-model">Model</label>
@@ -84,7 +85,7 @@ export function CloudAI() {
         </div>
         <div className="panel" style={{ alignSelf: "start" }}>
           <div className="panel-title">How it works</div>
-          <p className="note">The model runs through OpenAI's approved hosted OAuth connection. JARVIS queues tool calls through Cloudflare to your enrolled Windows PCs.</p>
+          <p className="note">The model connects directly to this cloud dashboard using an approved ChatGPT OAuth connection. JARVIS queues actions through Cloudflare to your enrolled Windows PCs.</p>
           <p className="note">Commands only reach PCs paired with your account. The agents enforce their own permission ceilings and screen-sharing consent.</p>
           <p className="note">A task being queued is not proof it completed. View live progress and errors in <Link to="/tasks">Tasks</Link>.</p>
         </div>

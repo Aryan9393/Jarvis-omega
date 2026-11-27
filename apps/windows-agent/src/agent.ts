@@ -17,8 +17,9 @@ import { backoff, inQuietHours, LocalMonitors } from "../../../packages/task-sch
 import { spokenSummary, VoiceEngine } from "../../../packages/voice-engine/src/index";
 import { exportReport } from "../../../packages/web-research/src/index";
 import {
-  batteryStatus, cancelPower, captureScreen, collectMetrics, discoverApps, focusWindow, isWorkstationLocked, killTree,
-  launchApp, listWindows, logonKey, powerAction, requestScreenConsent, screenIndicator, setStartupEnabled, showMessage, startupStatus, toast, userNotificationState,
+  batteryStatus, cancelPower, captureScreen, captureDashboardScreen, collectMetrics, discoverApps, focusWindow, isWorkstationLocked, killTree,
+  launchApp, listWindows, logonKey, powerAction, requestScreenConsent, requestScreenConsentDetailed, screenIndicator, setStartupEnabled,
+  showMessage, showMessageConfirmed, startupStatus, toast, userNotificationState,
 } from "../../../packages/windows-automation/src/index";
 import { runTerminal } from "./core/terminal";
 import { runClaude } from "../../../packages/agent-brain/src/claude";
@@ -126,6 +127,8 @@ export class Agent {
     if (interrupted.length) log.warn(`Recovered ${interrupted.length} interrupted task(s)`);
   }
   private pendingReports: { id: string; update: AgentTaskUpdate }[] = [];
+  /** Keep per-task status updates in order: RUNNING must reach the Worker before COMPLETED. */
+  private reportChains = new Map<string, Promise<void>>();
 
   // ------------------------------------------------------------------ cloud sync
   private async ensureClient(): Promise<CloudClient | null> {
@@ -237,7 +240,8 @@ export class Agent {
     if (this.opts.safeMode) return this.tray.setStatus("attention", "Safe mode after repeated errors");
     if (!this.connected) return this.tray.setStatus("disconnected", "Offline — reconnecting");
     if (waiting) return this.tray.setStatus("attention", "Waiting for your approval");
-    if (this.perms.provider === "codex" && this.codex !== "ready") return this.tray.setStatus("attention", "Connect Codex to run tasks");
+    // Cloud dashboard AI works independently even when Device AI has not signed into Codex locally.
+    if (this.perms.provider === "codex" && this.codex !== "ready") return this.tray.setStatus("connected", "Online · cloud dashboard AI available; local Device AI needs sign-in");
     if (busy) return this.tray.setStatus("busy", `Running ${this.running.size} task(s)`);
     this.tray.setStatus("connected", this.paused ? "Online · automation paused" : "Online · all systems operational");
   }
@@ -331,6 +335,14 @@ export class Agent {
   }
 
   private async report(id: string, update: AgentTaskUpdate) {
+    const previous = this.reportChains.get(id) ?? Promise.resolve();
+    const next = previous.then(() => this.sendReport(id, update));
+    this.reportChains.set(id, next);
+    try { await next; }
+    finally { if (this.reportChains.get(id) === next) this.reportChains.delete(id); }
+  }
+
+  private async sendReport(id: string, update: AgentTaskUpdate) {
     try {
       const c = await this.ensureClient();
       if (!c) throw new Error("not connected");
@@ -460,9 +472,10 @@ export class Agent {
   }
   private async controlMessage(title: string, body: string) {
     if (!this.perms.messenger) throw new Error("Messenger is disabled on this PC");
+    this.locked = await isWorkstationLocked();
     if (this.locked) throw new Error("The screen is locked; the message will not be visible");
-    await showMessage(title.slice(0, 80), body.slice(0, 1000));
-    return { shown: true };
+    await showMessageConfirmed(title.slice(0, 80), body.slice(0, 1000));
+    return { shown: true, delivery: "confirmed_visible" };
   }
   private async controlTerminal(command: string, cwd?: string) {
     if (this.perms.terminal === "off") throw new Error("The terminal is disabled on this PC");
@@ -471,15 +484,16 @@ export class Agent {
   }
   private async controlScreen() {
     if (!this.perms.screen) throw new Error("Screen view is disabled on this PC");
+    this.locked = await isWorkstationLocked();
     if (this.locked) throw new Error("The screen is locked");
-    if (!(await this.ensureScreenConsent())) throw new Error("Screen view was not approved on this PC");
+    if (!(await this.ensureScreenConsent())) throw new Error("Screen view was declined or timed out on this PC. Click Allow 10 minutes in the Windows popup while the desktop is unlocked.");
     await screenIndicator();
-    const base64 = await captureScreen();
-    return { base64, mime: "image/png", capturedAt: Date.now() };
+    const image = await captureDashboardScreen();
+    return { ...image, capturedAt: Date.now() };
   }
   private async ensureScreenConsent(): Promise<boolean> {
     if (Date.now() < this.screenConsentUntil) return true;
-    if (!(await requestScreenConsent())) return false;
+    if (!(await requestScreenConsentDetailed())) return false;
     this.screenConsentUntil = Date.now() + 10 * 60_000;
     return true;
   }

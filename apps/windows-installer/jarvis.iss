@@ -4,7 +4,7 @@
 ;         Cloud connectivity → Automatic startup → Agent initialization → Finished
 
 #ifndef AppVersion
-  #define AppVersion "1.3.0"
+  #define AppVersion "1.3.1"
 #endif
 #ifndef DefaultApiUrl
   #define DefaultApiUrl ""
@@ -97,7 +97,7 @@ end;
 
 function IsCodexSelected(): Boolean;
 begin
-  Result := BrainPage.SelectedValueIndex = 0;
+  Result := BrainPage.SelectedValueIndex = 1;
 end;
 
 function Quote(S: String): String;
@@ -134,9 +134,10 @@ begin
 
   BrainPage := CreateInputOptionPage(BrowserPage.ID, 'AI brain',
     'Choose your preferred JARVIS intelligence',
-    'Codex uses your ChatGPT sign-in. Claude uses an Anthropic API key saved locally in the JARVIS credential vault ' +
-    '(domain anthropic.com). Your key is never sent to the dashboard.', True, False);
-  BrainPage.Add('OpenAI Codex (ChatGPT sign-in)');
+    'Recommended: connect OpenAI directly to your online dashboard under Settings; no PC-side Codex login. ' +
+    'The local Codex and Claude modes remain available for tasks that run on this PC.', True, False);
+  BrainPage.Add('Cloud dashboard AI (recommended; connect in Settings)');
+  BrainPage.Add('Local OpenAI Codex (ChatGPT sign-in on this PC)');
   BrainPage.Add('Claude (Anthropic API key)');
   BrainPage.SelectedValueIndex := 0;
 
@@ -239,7 +240,7 @@ begin
   WizardForm.StatusLabel.Caption := 'Agent initialization: writing your permission policy…';
   Args := 'init --workspace ' + Quote(WorkspacePage.Values[0]);
   if BrowserPage.SelectedValueIndex = 1 then Args := Args + ' --browser msedge' else Args := Args + ' --browser chrome';
-  if BrainPage.SelectedValueIndex = 1 then Args := Args + ' --provider claude' else Args := Args + ' --provider codex';
+  if BrainPage.SelectedValueIndex = 2 then Args := Args + ' --provider claude' else Args := Args + ' --provider codex';
   if VoicePage.Values[0] then Args := Args + ' --voice true' else Args := Args + ' --voice false';
   if HasApiUrl() then Args := Args + ' --url ' + Quote(GetApiUrl(''));
   RunAgent(Args, True);

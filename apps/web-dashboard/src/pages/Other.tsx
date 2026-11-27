@@ -199,14 +199,17 @@ export function Settings() {
     <Layout title="Settings">
       <div className="panel" style={{ marginBottom: 18 }}>
         <div className="panel-title">ChatGPT / Codex · Online dashboard</div>
-        <p className="note">Connect a ChatGPT account directly to this cloud dashboard using your approved Sign in with ChatGPT OAuth client. Your Windows devices don't need separate Codex sign-ins for cloud AI.</p>
+        <p className="note">Connect the AI <b>here on the online dashboard</b>. Your paired Windows PCs only receive authorized commands; no Codex sign-in is needed on those PCs for cloud AI.</p>
         <div className="row" style={{ marginBottom: 10 }}>
-          <span className={`cap ${ai.data?.enabled ? "on" : ""}`}>{ai.data?.enabled ? "ChatGPT plan AI enabled" : ai.data?.connected ? "Signed in · AI permission missing" : ai.data?.configured ? "Ready for sign-in" : "OAuth client not configured"}</span>
+          <span className={`cap ${ai.data?.enabled ? "on" : ""}`}>{ai.data?.enabled ? "Cloud AI connected · ChatGPT" : ai.data?.connected ? "Signed in · AI permission missing" : ai.data?.configured ? "Ready for ChatGPT sign-in" : "OAuth client ID missing on Cloudflare"}</span>
           {ai.data?.connectedAt && <span className="note">Connected {ago(ai.data.connectedAt)}</span>}
         </div>
-        {!ai.data?.configured && <p className="note">Admin setup required: configure <code>OPENAI_OAUTH_CLIENT_ID</code> on the Cloudflare Worker and register the exact HTTPS callback <code>/api/ai/connect/callback</code> with OpenAI. Hosted apps require a separately approved OAuth client.</p>}
+        {!ai.data?.configured && <div className="error-box" role="status" style={{ marginBottom: 14 }}>
+          <b>Cloud connection setup required:</b> this Worker has no approved OpenAI hosted-app OAuth client ID, and no ChatGPT OAuth connection has been completed. Logging into Codex on Windows or in ChatGPT does not configure this dashboard. Add <code>OPENAI_OAUTH_CLIENT_ID</code> in Cloudflare, with the registered HTTPS callback <code>https://jarvis-omega-control.jarvis-omega-2c17ab.workers.dev/api/ai/connect/callback</code>; then this sign-in button will become active.
+        </div>}
+        {ai.data?.configured && !ai.data?.connected && <p className="note">Ready: sign in with ChatGPT here once. This links the dashboard directly, independent of Windows Codex status.</p>}
         <div className="row">
-          <button className="btn" data-oai-siwc-button data-oai-siwc-button-client={ai.data?.clientId ?? undefined}
+          <button className="btn ghost" data-oai-siwc-button data-oai-siwc-button-client={ai.data?.clientId ?? undefined}
             disabled={!ai.data?.configured || aiBusy} onClick={beginConnect}>
             {aiBusy ? "Connecting…" : ai.data?.connected ? "Reconnect ChatGPT" : "Continue with ChatGPT"}
           </button>

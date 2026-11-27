@@ -246,7 +246,7 @@ const TOOL = [{ type: "namespace", name: "jarvis", description: "Issue audited c
   parameters: { type: "object", properties: {
     device_id: { type: "string", description: "Exact ID of a listed connected device" },
     action: { type: "string", enum: [...ALL_ACTIONS] },
-    args_json: { type: "string", description: "JSON object string of action arguments, e.g. '{\"text\":\"Hello\"}' for message.show or '{}' for none." },
+    args_json: { type: "string", description: "JSON object string of action arguments, e.g. '{\"title\":\"JARVIS\",\"body\":\"Hello\"}' for message.show or '{}' for none." },
   }, required: ["device_id", "action", "args_json"], additionalProperties: false },
 }]}];
 

@@ -17,6 +17,7 @@ function DeviceControl({ device }: { device: Device }) {
   const [cwd, setCwd] = useState("");
   const [msg, setMsg] = useState("");
   const [shot, setShot] = useState<string | null>(null);
+  const [screenPending, setScreenPending] = useState(false);
   const [transfer, setTransfer] = useState("");
   const [cfiles, setCfiles] = useState<{ path: string; entries: { name: string; type: string }[] } | null>(null);
 
@@ -92,8 +93,10 @@ function DeviceControl({ device }: { device: Device }) {
     if (!confirm(`Delete ${p} on ${device.name}? This cannot be undone.`)) return;
     try { const r = await call("files.delete", { path: p, confirmed: true }); setOut((o) => `${o}\n🗑 ${r.message ?? "deleted"}`.trim()); if (cfiles) listFiles(cfiles.path); } catch { /* shown */ }
   };
-  const viewScreen = async () => { try { const r = await call("screen.capture", {}); setShot(`data:image/png;base64,${r.base64}`); } catch { /* shown */ } };
-  const sendMsg = async () => { if (!msg.trim()) return; try { await call("message.show", { title: "JARVIS", body: msg }); setOut((o) => `${o}\n✉ sent to screen`.trim()); setMsg(""); } catch { /* shown */ } };
+  const viewScreen = async () => { setScreenPending(true); try { const r = await call("screen.capture", {}); setShot(`data:${r.mime ?? "image/png"};base64,${r.base64}`); }
+    catch { /* shown */ } finally { setScreenPending(false); } };
+  const sendMsg = async () => { if (!msg.trim()) return; try { const r = await call("message.show", { title: "JARVIS", body: msg });
+    setOut((o) => `${o}\n✉ ${r?.shown ? "Pop-up confirmed visible on PC" : "Message command completed"}`.trim()); setMsg(""); } catch { /* shown */ } };
 
   if (!online) return <p className="note" style={{ marginTop: 12 }}>This device is offline. Controls are available when it reconnects.</p>;
   const term = caps?.terminal ?? "scoped";
@@ -129,11 +132,12 @@ function DeviceControl({ device }: { device: Device }) {
         <label>Files</label>
         <div className="row">
           <button className="btn ghost sm" disabled={busy} onClick={() => listFiles()}>Browse workspace</button>
-          <button className="btn ghost sm" disabled={busy || !!(caps && !caps.screen)} onClick={viewScreen}>View screen</button>
+          <button className="btn ghost sm" disabled={busy || !!(caps && !caps.screen)} onClick={viewScreen}>{screenPending ? "Waiting for PC approval…" : "View screen"}</button>
           <label className="btn ghost sm" style={{ cursor: "pointer" }}>Upload file (16 MB max)
             <input type="file" style={{ display: "none" }} disabled={busy || !cfiles} onChange={(e) => { const file = e.target.files?.[0]; if (file) upload(file); e.target.value = ""; }} />
           </label>
         </div>
+        {screenPending && <p className="note" role="status">Check the unlocked Windows desktop. Click <b>Allow 10 minutes</b> in the JARVIS screen-sharing popup within 30 seconds. JARVIS cannot view the screen without your approval.</p>}
         {transfer && <p className="note" role="status">{transfer}</p>}
         {cfiles && (
           <div style={{ marginTop: 8 }}>
