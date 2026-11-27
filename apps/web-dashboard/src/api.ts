@@ -76,6 +76,12 @@ export const Api = {
   deleteWorkflow: (id: string) => api(`/api/workflows/${id}`, { method: "DELETE" }),
   runWorkflow: (id: string) => api(`/api/workflows/${id}/run`, { method: "POST" }),
   audit: () => api<{ logs: AuditLog[] }>("/api/audit?limit=200"),
+  aiStatus: () => api<{ configured: boolean; connected: boolean; enabled: boolean; clientId: string | null; connectedAt: number | null }>("/api/ai/status"),
+  aiConnectStart: () => api<{ url: string }>("/api/ai/connect/start", { method: "POST" }),
+  aiDisconnect: () => api<{ ok: boolean }>("/api/ai/disconnect", { method: "POST" }),
+  aiModels: () => api<{ models: { id: string; name: string }[] }>("/api/ai/models"),
+  aiChat: (message: { prompt: string; model: string; history: { role: string; content: string }[]; allowSensitive: boolean }) =>
+    api<{ reply: string; dispatched: { taskId: string; action: string; device: string }[] }>("/api/ai/chat", { body: message }),
 };
 
 /** Run a control action on a device and wait for its result (used by Memory and file search). */

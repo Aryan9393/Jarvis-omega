@@ -7,6 +7,7 @@ import { Devices } from "./pages/Devices";
 import { Login } from "./pages/Login";
 import { Logs, Memory, Settings, Workflows } from "./pages/Other";
 import { Tasks } from "./pages/Tasks";
+import { CloudAI } from "./pages/CloudAI";
 import "./styles.css";
 
 /** Every route is gated: without a valid username/password session only the sign-in screen renders. */
@@ -20,6 +21,7 @@ function Gate() {
       <Route path="/" element={<Universe />} />
       <Route path="/devices" element={<Devices />} />
       <Route path="/tasks" element={<Tasks />} />
+      <Route path="/ai" element={<CloudAI />} />
       <Route path="/workflows" element={<Workflows />} />
       <Route path="/memory" element={<Memory />} />
       <Route path="/logs" element={<Logs />} />

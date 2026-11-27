@@ -4,6 +4,7 @@ import { changePassword, login, logout, register, requireUser, updateSettings, t
 import { cronMatches, isValidTimeZone, parseCron, zonedParts } from "./cron";
 import { audit, clientIp, HttpError, json, now, randomId, readJson, safeParse, type Env } from "./lib";
 import { addEvent, cancelTask, createTask, listDevices, refreshGroup, rowToTask, sanitizePermissions } from "./store";
+import { aiModels, aiStatus, beginChatgptConnect, chatgptCallback, cloudChat, disconnectChatgpt } from "./cloud-ai";
 import { ASSETS } from "./static";
 
 const decodeB64 = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -106,6 +107,14 @@ route("POST", "/api/auth/logout", authed(async (req, env, u) => logout(env, u, f
 route("POST", "/api/auth/logout-all", authed(async (req, env, u) => logout(env, u, true, req)));
 route("POST", "/api/auth/change-password", authed(async (req, env, u) => changePassword(req, env, u)));
 route("PATCH", "/api/settings", authed(async (req, env, u) => updateSettings(req, env, u)));
+
+// ---------- hosted ChatGPT/Codex model connection (independent of local agent login) ----------
+route("GET", "/api/ai/status", authed(async (_req, env, u) => aiStatus(env, u)));
+route("POST", "/api/ai/connect/start", authed(async (req, env, u) => beginChatgptConnect(req, env, u)));
+route("GET", "/api/ai/connect/callback", async (req, env) => chatgptCallback(req, env));
+route("POST", "/api/ai/disconnect", authed(async (req, env, u) => disconnectChatgpt(req, env, u)));
+route("GET", "/api/ai/models", authed(async (_req, env, u) => aiModels(env, u)));
+route("POST", "/api/ai/chat", authed(async (req, env, u) => cloudChat(req, env, u)));
 
 // ---------- devices ----------
 route("GET", "/api/devices", authed(async (_r, env, u) => ({ devices: await listDevices(env, u.id) })));
@@ -360,6 +369,12 @@ export default {
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])]));
       try {
         const data = await r.handler(req, env, ctx, params);
+        // OAuth starts set a secure state cookie; callbacks redirect back into the SPA.
+        if (data instanceof Response) {
+          for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!data.headers.has(k)) data.headers.set(k, v);
+          for (const [k, v] of Object.entries(cors)) data.headers.set(k, v);
+          return data;
+        }
         return json(data, 200, { ...SECURITY_HEADERS, ...cors });
       } catch (e: any) {
         if (e instanceof HttpError) return json({ error: e.message, code: e.code }, e.status, { ...SECURITY_HEADERS, ...cors });

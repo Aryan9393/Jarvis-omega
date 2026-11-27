@@ -10,6 +10,9 @@ export interface Env {
   LONG_POLL_MS?: string;
   DASHBOARD_ORIGIN?: string; // e.g. https://<user>.github.io/jarvis-omega — proxied at this Worker's origin
   PBKDF2_ITER?: string; // password hashing iterations; tune to fit the free-tier CPU budget
+  OPENAI_OAUTH_CLIENT_ID?: string; // OpenAI-approved hosted-app OAuth client ID (public identifier)
+  OPENAI_OAUTH_CLIENT_SECRET?: string; // only if the approved client uses confidential authentication
+  OPENAI_OAUTH_REDIRECT_URI?: string; // exact, registered https://.../api/ai/connect/callback
 }
 
 export class HttpError extends Error {

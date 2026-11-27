@@ -88,6 +88,20 @@ await step("a second account cannot see the first account's data", async () => {
   const d = await http("GET", "/api/devices", { token: other.data.token });
   assert.equal(d.data.devices.length, 0);
 });
+await step("cloud AI is account-protected and has an explicit OAuth setup state", async () => {
+  assert.equal((await http("GET", "/api/ai/status")).status, 401);
+  assert.equal((await http("GET", "/api/ai/models")).status, 401);
+  assert.equal((await http("POST", "/api/ai/chat", { body: { prompt: "hello" } })).status, 401);
+  const status = await http("GET", "/api/ai/status", { token });
+  assert.equal(status.status, 200, JSON.stringify(status.data));
+  assert.equal(status.data.connected, false);
+  if (!status.data.configured) {
+    const start = await http("POST", "/api/ai/connect/start", { token });
+    assert.equal(start.status, 503, "the hosted OAuth client cannot be invented");
+  }
+  const noToken = await http("GET", "/api/ai/models", { token });
+  assert.equal(noToken.status, 409, "model access requires a connected ChatGPT account");
+});
 
 for (const [name, os] of [["MAIN-PC", "Windows 11 Pro 24H2"], ["HOME-LAPTOP", "Windows 11 Home 24H2"], ["WORKSTATION", "Windows 11 Pro for Workstations"]]) {
   await step(`pair ${name} with a one-time code`, async () => {
@@ -108,6 +122,35 @@ await step("signed heartbeat brings devices online with metrics", async () => {
   assert.equal((await W.sync({ metrics: W.metrics(67, 0.71, 0.93) })).status, 200);
   const d = await http("GET", "/api/devices", { token });
   assert.equal(d.data.devices.filter((x) => x.online).length, 3);
+});
+await step("every dashboard control action is accepted and delivered to its device", async () => {
+  const actions = [
+    "memory.list", "memory.add", "memory.delete", "apps.list", "apps.refresh", "files.search",
+    "files.list", "files.read", "files.delete", "files.fetch", "files.put", "files.fetch_chunk",
+    "files.put_chunk", "files.put_commit", "message.show", "terminal.exec", "power.shutdown",
+    "power.restart", "power.sleep", "power.lock", "power.cancel", "screen.capture", "system.info",
+  ];
+  const ids = new Map();
+  for (const action of actions) {
+    const r = await http("POST", "/api/tasks", { token, body: {
+      kind: "control", prompt: action, deviceId: A.deviceId, controlAction: action, controlArgs: {},
+    } });
+    assert.equal(r.status, 200, `${action}: ${JSON.stringify(r.data)}`);
+    assert.equal(r.data.task.controlAction, action);
+    ids.set(r.data.task.id, action);
+  }
+  const unknown = await http("POST", "/api/tasks", { token, body: {
+    kind: "control", prompt: "invalid", deviceId: A.deviceId, controlAction: "power.invalid", controlArgs: {},
+  } });
+  assert.equal(unknown.status, 400, "invalid actions must still be rejected");
+  const sync = await A.sync({ wait: false });
+  for (const t of sync.data.tasks.filter((t) => ids.has(t.id))) {
+    assert.equal(t.controlAction, ids.get(t.id), "the agent receives the original action name");
+    await A.update(t.id, { status: "RUNNING" });
+    await A.update(t.id, { status: "COMPLETED", result: JSON.stringify({ ok: true }) });
+    ids.delete(t.id);
+  }
+  assert.equal(ids.size, 0, `undelivered actions: ${[...ids.values()].join(", ")}`);
 });
 await step("bad signatures, replays and stale timestamps are rejected", async () => {
   const ts = A.last; // accepted by the server in the previous step

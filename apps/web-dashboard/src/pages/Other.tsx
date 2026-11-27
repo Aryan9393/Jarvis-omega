@@ -5,6 +5,7 @@ import { useAuth } from "../auth";
 import { Layout } from "../components/Layout";
 import { ago, usePoll } from "../components/ui";
 import { pickVoice } from "../voice";
+import { Link } from "react-router-dom";
 
 // ---------------- Workflows ----------------
 const PRESETS = [
@@ -162,6 +163,21 @@ export function Logs() {
 // ---------------- Settings ----------------
 export function Settings() {
   const { me, setMe, signOut } = useAuth();
+  const ai = usePoll(() => Api.aiStatus(), 12000);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMessage, setAiMessage] = useState("");
+  const beginConnect = async () => {
+    setAiBusy(true); setAiMessage("");
+    try { const { url } = await Api.aiConnectStart(); window.location.assign(url); }
+    catch (e: any) { setAiMessage(e.message); setAiBusy(false); }
+  };
+  const disconnect = async () => {
+    if (!confirm("Disconnect ChatGPT from this dashboard?")) return;
+    setAiBusy(true);
+    try { await Api.aiDisconnect(); ai.reload(); setAiMessage("ChatGPT disconnected."); }
+    catch (e: any) { setAiMessage(e.message); }
+    finally { setAiBusy(false); }
+  };
   const [cur, setCur] = useState(""); const [next, setNext] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -181,6 +197,27 @@ export function Settings() {
   };
   return (
     <Layout title="Settings">
+      <div className="panel" style={{ marginBottom: 18 }}>
+        <div className="panel-title">ChatGPT / Codex · Online dashboard</div>
+        <p className="note">Connect a ChatGPT account directly to this cloud dashboard using your approved Sign in with ChatGPT OAuth client. Your Windows devices don't need separate Codex sign-ins for cloud AI.</p>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <span className={`cap ${ai.data?.enabled ? "on" : ""}`}>{ai.data?.enabled ? "ChatGPT plan AI enabled" : ai.data?.connected ? "Signed in · AI permission missing" : ai.data?.configured ? "Ready for sign-in" : "OAuth client not configured"}</span>
+          {ai.data?.connectedAt && <span className="note">Connected {ago(ai.data.connectedAt)}</span>}
+        </div>
+        {!ai.data?.configured && <p className="note">Admin setup required: configure <code>OPENAI_OAUTH_CLIENT_ID</code> on the Cloudflare Worker and register the exact HTTPS callback <code>/api/ai/connect/callback</code> with OpenAI. Hosted apps require a separately approved OAuth client.</p>}
+        <div className="row">
+          <button className="btn" data-oai-siwc-button data-oai-siwc-button-client={ai.data?.clientId ?? undefined}
+            disabled={!ai.data?.configured || aiBusy} onClick={beginConnect}>
+            {aiBusy ? "Connecting…" : ai.data?.connected ? "Reconnect ChatGPT" : "Continue with ChatGPT"}
+          </button>
+          {ai.data?.connected && <button className="btn ghost" disabled={aiBusy} onClick={disconnect}>Disconnect</button>}
+          {ai.data?.enabled && <Link className="btn" to="/ai">Open Cloud AI</Link>}
+        </div>
+        {new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("chatgpt") === "connected" && <p className="note">ChatGPT sign-in returned. Check the status above to confirm AI permission.</p>}
+        {new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("chatgpt") === "error" && <p className="error-box">ChatGPT sign-in failed or could not be verified. Retry or check the approved client configuration.</p>}
+        {aiMessage && <p className="note">{aiMessage}</p>}
+        {ai.error && <p className="error-box">{ai.error}</p>}
+      </div>
       <div className="grid-3">
         <div className="panel">
           <div className="panel-title">Account</div>

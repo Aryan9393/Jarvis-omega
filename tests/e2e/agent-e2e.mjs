@@ -76,6 +76,20 @@ await step("memory is local and readable from the dashboard via control task", a
   const d = await waitTask(t.id, (x) => x.status === "COMPLETED");
   assert.match(d.task.result, /Markdown in the workspace/);
 });
+await step("dashboard controls reach the agent without requiring an AI task", async () => {
+  for (const [action, args, check] of [
+    ["system.info", {}, (r) => assert.ok(r.memTotalBytes > 0)],
+    ["files.list", {}, (r) => assert.equal(r.path, path.join(dataDir, "workspace"))],
+    ["terminal.exec", { command: "echo JARVIS_CONTROL_OK" }, (r) => assert.match(r.output, /JARVIS_CONTROL_OK/)],
+    ["power.cancel", {}, (r) => assert.equal(typeof r.cancelled, "boolean")],
+  ]) {
+    const created = await api("POST", "/api/tasks", { prompt: action, kind: "control", controlAction: action, controlArgs: args });
+    assert.equal(created.status, 200, `${action}: ${JSON.stringify(created.data)}`);
+    const d = await waitTask(created.data.task.id, (t) => ["COMPLETED", "FAILED"].includes(t.status));
+    assert.equal(d.task.status, "COMPLETED", `${action}: ${d.task.error}`);
+    check(JSON.parse(d.task.result));
+  }
+});
 await step("high-risk action waits for approval; approve resumes the task", async () => {
   const t = (await api("POST", "/api/tasks", { prompt: "Renew my domain (needs confirm)" })).data.task;
   const w = await waitTask(t.id, (x) => x.status === "WAITING_FOR_INPUT");

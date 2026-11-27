@@ -38,3 +38,19 @@ Workers Free allows 100k requests/day and 10 ms CPU per request; D1 Free allows 
 ## Closing sign-ups
 
 Set `ALLOW_REGISTRATION = "false"`, or keep it open but require an invite: `wrangler secret put REGISTRATION_INVITE_CODE`.
+# Hosted ChatGPT / cloud Codex-model connection
+
+The dashboard's **Cloud AI** page is independent of `codex login` on individual Windows agents. The AI runs via the OpenAI Responses API on the Cloudflare Worker and queues authorized commands to paired PCs. An agent's local `codex not_logged_in` indicator does **not** block Cloud AI or direct control commands.
+
+To enable **Sign in with ChatGPT** for this **remotely hosted** dashboard:
+
+1. Obtain an **approved, issued** OpenAI OAuth client ID for the hosted application (typically `oaiapp_...`) with **ChatGPT plan usage** approved. This is *not* a local Codex device login or the open-source `dynamic_agent_client` flow. See [OpenAI Sign in with ChatGPT](https://developers.openai.com/siwc/) and [request a client ID](https://developers.openai.com/siwc/request-client-id).
+2. Register the exact redirect URI: `https://jarvis-omega-control.jarvis-omega-2c17ab.workers.dev/api/ai/connect/callback`.
+3. Run the new D1 migration `0002_cloud_ai.sql` (with the existing migrations), then set Worker variable `OPENAI_OAUTH_CLIENT_ID` to the issued ID. The optional `OPENAI_OAUTH_REDIRECT_URI` must exactly equal the registered URL. If your approved client is confidential, supply `OPENAI_OAUTH_CLIENT_SECRET` as a **Cloudflare Worker secret**, never as a dashboard variable, in source or in chat. The existing Worker `MASTER_KEY` secret encrypts OAuth access/refresh tokens at rest.
+4. Deploy the Worker and dashboard from the same commit. Open **Settings → Continue with ChatGPT** and approve the plan-usage scopes (`resource.invoke`, `chatgpt.tokens.use.direct`, and identity scopes). If the granted scopes omit plan usage, the UI reports connected but AI disabled; reauthorize with the approved client.
+5. Go to **Cloud AI** and choose a model returned by the user's OAuth model catalog. Queries run with `store: false` and `stream: true`; ChatGPT-plan limitations apply. The cloud Worker queues model-requested actions to account-owned, online devices, and the existing agents enforce their local permissions.
+
+Do not use the user's ChatGPT browser cookies, Codex desktop credentials, or the `dynamic_agent_client` loopback OAuth client in this hosted Worker.
+
+For the **sensitive controls** switch, the dashboard requires the user to opt in explicitly for terminal, file content/change, screen and power operations; the PC's local security ceiling is still authoritative. A queued command is not a success confirmation. Check Tasks for completion.
+

@@ -9,6 +9,7 @@ import { TaskDrawer } from "./Tasks";
 import { useVoice, voiceSupported } from "../voice";
 
 const RAIL = [
+  { to: "/ai", label: "Cloud AI", icon: Icon.core },
   { to: "/devices", label: "Devices", icon: Icon.devices },
   { to: "/tasks", label: "Tasks", icon: Icon.tasks },
   { to: "/workflows", label: "Workflows", icon: Icon.flows },
