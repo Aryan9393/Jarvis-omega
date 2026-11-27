@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import { pair } from "../../../packages/device-manager/src/index";
 import type { Agent } from "./agent";
-import { loadConfig, saveConfig, saveDeviceSecret } from "./core/config";
+import { loadConfig, saveConfig, saveDeviceSecret, savePolicy } from "./core/config";
 import { AGENT_VERSION } from "./core/paths";
 
 const PAGE = (token: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>J.A.R.V.I.S. — This PC</title>
@@ -27,6 +27,10 @@ button.del{border-color:rgba(255,93,108,.5);background:rgba(255,93,108,.1);color
 <div class="grid"><div><label>Pairing code (from Devices page)</label><input id="code" placeholder="ABCD-EFGH"></div>
 <div><label>Device name</label><input id="name" value="${os.hostname().toUpperCase()}"></div></div>
 <button onclick="doPair()">Pair</button><div id="pmsg" class="msg"></div></div>
+<div class="card" id="voice"><h2>Wake-word assistant · Hey Jarvis</h2>
+<p class="mono">Offline on this PC. Say “Hey Jarvis”, wait for the listening cue, then give your command. Microphone audio stays local; voice detection can be disabled at any time.</p>
+<div class="row"><span id="voice-state" class="mono">Checking…</span><button id="voice-toggle" onclick="toggleVoice()">Enable wake word</button></div>
+<div id="voice-msg" class="msg"></div><p class="mono">Requires an English Windows speech recognizer (Settings → Time &amp; language → Speech). You can also toggle Voice Assistant from the tray icon.</p></div>
 <div class="card" id="vault"><h2>Credential vault</h2>
 <p class="mono">Encrypted with Windows DPAPI for your Windows account. Passwords never leave this PC and are never shown to the AI — JARVIS types them straight into the login page.</p>
 <div id="list"></div>
@@ -37,7 +41,9 @@ const T=${JSON.stringify(token)};
 async function call(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'x-jarvis-token':T,'content-type':'application/json'},body:body?JSON.stringify(body):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function load(){try{const s=await call('/api/state');document.getElementById('pstate').textContent=s.paired?('Paired as '+s.name+' · '+s.apiUrl):'Not paired';if(s.apiUrl)document.getElementById('url').value=s.apiUrl;
+document.getElementById('voice-state').textContent=s.voiceEnabled?(s.voiceRunning?'Always listening for “Hey Jarvis”':'Enabled · speech engine is starting or unavailable'):'Wake word disabled';document.getElementById('voice-toggle').textContent=s.voiceEnabled?'Disable wake word':'Enable wake word';
 const v=await call('/api/vault');document.getElementById('list').innerHTML=v.items.length?v.items.map(i=>'<div class="row"><span>'+esc(i.domain)+' <span class="mono">· '+esc(i.username)+'</span></span><button class="del" onclick="del(\\''+esc(i.domain)+'\\',\\''+esc(i.username)+'\\')">Remove</button></div>').join(''):'<p class="mono">No saved credentials.</p>'}catch(e){document.getElementById('vmsg').innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
+async function toggleVoice(){const m=document.getElementById('voice-msg');try{const s=await call('/api/state');await call('/api/voice',{enabled:!s.voiceEnabled});m.innerHTML='<span class="ok">Voice preference saved.</span>';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
 async function add(){const m=document.getElementById('vmsg');try{await call('/api/vault/add',{domain:d.value,username:u.value,password:p.value});p.value='';m.innerHTML='<span class="ok">Saved.</span>';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
 async function del(domain,username){await call('/api/vault/remove',{domain,username});load()}
 async function doPair(){const m=document.getElementById('pmsg');m.textContent='Pairing…';try{const r=await call('/api/pair',{url:url.value,code:code.value,name:name.value});m.innerHTML='<span class="ok">Paired as '+esc(r.deviceName)+'. JARVIS is connecting.</span>';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
@@ -70,7 +76,16 @@ export function startLocalUi(agent: Agent): Promise<string> {
       try { body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return send(400, { error: "bad json" }); }
     }
     try {
-      if (url.pathname === "/api/state") return send(200, { paired: !!agent.cfg.deviceId, name: agent.cfg.deviceName, apiUrl: agent.cfg.apiUrl });
+      if (url.pathname === "/api/state") return send(200, { paired: !!agent.cfg.deviceId, name: agent.cfg.deviceName, apiUrl: agent.cfg.apiUrl,
+        voiceEnabled: agent.policy.voice, voiceRunning: agent.voice.running() });
+      if (url.pathname === "/api/voice" && req.method === "POST") {
+        if (typeof body.enabled !== "boolean") throw new Error("Voice setting must be enabled or disabled");
+        agent.policy.voice = body.enabled;
+        savePolicy(agent.policy);
+        if (body.enabled) agent.startVoice();
+        else { agent.voice.stop(); agent.tray.setVoice(false); }
+        return send(200, { ok: true, voiceEnabled: agent.policy.voice });
+      }
       if (url.pathname === "/api/vault") return send(200, { items: await agent.vault.list() });
       if (url.pathname === "/api/vault/add") { await agent.vault.upsert(String(body.domain ?? ""), String(body.username ?? ""), String(body.password ?? "")); return send(200, { ok: true }); }
       if (url.pathname === "/api/vault/remove") { await agent.vault.remove(String(body.domain ?? ""), body.username ? String(body.username) : undefined); return send(200, { ok: true }); }

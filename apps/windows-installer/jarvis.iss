@@ -4,7 +4,7 @@
 ;         Cloud connectivity → Automatic startup → Agent initialization → Finished
 
 #ifndef AppVersion
-  #define AppVersion "1.2.1"
+  #define AppVersion "1.3.0"
 #endif
 #ifndef DefaultApiUrl
   #define DefaultApiUrl ""
@@ -145,7 +145,7 @@ begin
     'Offline Windows speech recognition listens for "Hey Jarvis" on this PC. Audio never leaves the computer. ' +
     'JARVIS never speaks at startup. You can switch voice on or off from the tray menu.', False, False);
   VoicePage.Add('Enable "Hey Jarvis" on this PC');
-  VoicePage.Values[0] := False;
+  VoicePage.Values[0] := True;
 
   CloudPage := CreateOutputMsgPage(VoicePage.ID, 'Cloud connectivity',
     'Checking the connection to your command center', '');

@@ -39,6 +39,8 @@ Browser (any device)                Cloudflare (free tier)                     E
 
 ## Version 1.2 update
 
+**Version 1.3** adds cloud ChatGPT/Codex-model OAuth integration to the dashboard (requires an approved hosted OAuth client), clearer cloud-vs-device AI selection, an improved command dock, and reliable two-utterance “Hey Jarvis” activation. The Windows setup enables the offline wake-word listener by default, with an on-PC toggle and English speech-pack requirement. Existing paired PCs must install the new version before the on-PC wake toggle is available.
+
 Patch **1.2.1** also fixes raw HTML appearing in browsers when a dashboard proxy returns GitHub's `text/plain` response.
 The Cloudflare build now embeds the dashboard in the Worker, with a normalized MIME-safe fallback proxy.
 

@@ -143,12 +143,15 @@ await step("every dashboard control action is accepted and delivered to its devi
     kind: "control", prompt: "invalid", deviceId: A.deviceId, controlAction: "power.invalid", controlArgs: {},
   } });
   assert.equal(unknown.status, 400, "invalid actions must still be rejected");
-  const sync = await A.sync({ wait: false });
-  for (const t of sync.data.tasks.filter((t) => ids.has(t.id))) {
-    assert.equal(t.controlAction, ids.get(t.id), "the agent receives the original action name");
-    await A.update(t.id, { status: "RUNNING" });
-    await A.update(t.id, { status: "COMPLETED", result: JSON.stringify({ ok: true }) });
-    ids.delete(t.id);
+  // Device sync deliberately batches at most five pending tasks, so drain successive batches.
+  for (let round = 0; round < 10 && ids.size > 0; round++) {
+    const sync = await A.sync({ wait: false });
+    for (const t of sync.data.tasks.filter((t) => ids.has(t.id))) {
+      assert.equal(t.controlAction, ids.get(t.id), "the agent receives the original action name");
+      await A.update(t.id, { status: "RUNNING" });
+      await A.update(t.id, { status: "COMPLETED", result: JSON.stringify({ ok: true }) });
+      ids.delete(t.id);
+    }
   }
   assert.equal(ids.size, 0, `undelivered actions: ${[...ids.values()].join(", ")}`);
 });

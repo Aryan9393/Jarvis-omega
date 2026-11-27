@@ -27,11 +27,27 @@ export function Universe() {
   const [selected, setSelected] = useState<string | null>(null);
   const [openTask, setOpenTask] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [brain, setBrain] = useState<"cloud" | "device">("device");
+  const [cloudModel, setCloudModel] = useState("");
   const voiceTasks = useRef(new Set<string>());
   const spokenFor = useRef(new Set<string>());
 
   const devicesQ = usePoll(() => Api.devices(), 4000);
   const tasksQ = usePoll(() => Api.tasks("?limit=14"), 2500);
+  const aiQ = usePoll(() => Api.aiStatus(), 18000);
+  useEffect(() => {
+    if (!aiQ.data?.enabled) return;
+    Api.aiModels().then((r) => { if (r.models[0]) { setCloudModel(r.models[0].id); setBrain("cloud"); } }).catch(() => {});
+  }, [aiQ.data?.enabled]);
+  useEffect(() => {
+    const focusCommand = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault(); document.getElementById("u-cmd")?.focus();
+      }
+    };
+    window.addEventListener("keydown", focusCommand);
+    return () => window.removeEventListener("keydown", focusCommand);
+  }, []);
   const devices = devicesQ.data?.devices ?? [];
   const tasks = tasksQ.data?.tasks ?? [];
   const offline = !!(devicesQ.error && tasksQ.error);
@@ -40,6 +56,14 @@ export function Universe() {
     if (!text.trim()) return;
     setSending(true); setFlash(null);
     try {
+      if (brain === "cloud") {
+        if (!aiQ.data?.enabled || !cloudModel) throw new Error("Connect ChatGPT in Settings to use the cloud brain.");
+        const r = await Api.aiChat({ prompt: text, model: cloudModel, history: [], allowSensitive: false });
+        setFlash({ text: r.dispatched.length ? `${r.reply} · ${r.dispatched.length} action(s) queued — check Tasks.` : r.reply });
+        if (source === "voice") voice.speak(r.reply);
+        setPrompt(""); tasksQ.reload();
+        return;
+      }
       const r = await Api.createTask({ prompt: text, deviceId: target, source });
       if (source === "voice") voiceTasks.current.add(r.task.id);
       setFlash({ text: `Dispatched to ${r.routedTo.join(", ")} — ${r.reason}.` });
@@ -50,6 +74,10 @@ export function Universe() {
     } finally { setSending(false); }
   };
   const voice = useVoice({ onCommand: (t) => send(t, "voice"), voiceName: me?.settings.voiceName ?? null });
+  const toggleWake = async () => {
+    try { if (voice.mode === "wake") voice.stop(); else await voice.start("wake"); }
+    catch (e: any) { setFlash({ text: `Microphone: ${e.message}`, bad: true }); }
+  };
 
   useEffect(() => {
     for (const t of tasks) {
@@ -102,6 +130,13 @@ export function Universe() {
           <span className="hud-label">CORE</span>
           <b>{coreState.toUpperCase()}</b>
         </div>
+      </div>
+
+      <div className={`u-wake-card ${voice.mode === "wake" ? "active" : ""} ${voice.armed ? "armed" : ""}`}>
+        <span className={`u-wake-led ${voice.listening ? "live" : ""}`} />
+        <div className="u-wake-copy"><b>{voice.armed ? "I'm listening. Go ahead." : voice.mode === "wake" ? "Say “Hey Jarvis”" : "Voice standby"}</b>
+          <small>{voice.armed ? "Command window · 12 seconds" : voice.mode === "wake" ? "Hands-free recognition active in this tab" : "Enable hands-free wake word"}</small></div>
+        <button className={`btn sm ${voice.mode === "wake" ? "amber" : "ghost"}`} onClick={toggleWake} disabled={!voiceSupported}>{voice.mode === "wake" ? "Stop listening" : "Enable"}</button>
       </div>
 
       {/* top-right status + emergency */}
@@ -172,12 +207,20 @@ export function Universe() {
 
       {/* command dock */}
       <div className="u-dock">
+        <div className="u-command-meta">
+          <span className="u-command-caption">COMMAND CENTER <span>· Ctrl + K</span></span>
+          <div className="u-brain-switch" role="group" aria-label="AI execution mode">
+            <button className={brain === "cloud" ? "current" : ""} onClick={() => setBrain("cloud")} title="Use the AI signed in to this online dashboard">☁ Cloud AI {aiQ.data?.enabled ? "●" : "○"}</button>
+            <button className={brain === "device" ? "current" : ""} onClick={() => setBrain("device")} title="Run the locally installed Codex or Claude agent">⌘ Device AI</button>
+          </div>
+        </div>
+        {voice.error && <div className="u-flash bad">{voice.error}</div>}
         {flash && <div className={`u-flash ${flash.bad ? "bad" : ""}`}>{flash.text}</div>}
         {waiting && <div className="u-flash amber" onClick={() => setOpenTask(waiting.id)} style={{ cursor: "pointer" }}>⚠ Approval needed: {waiting.pendingInput?.action} — tap to review</div>}
-        {voice.listening && <div className="u-listening">◉ LISTENING {voice.interim && <span>“{voice.interim}”</span>}</div>}
+        {voice.listening && <div className="u-listening">◉ {voice.armed ? "READY FOR COMMAND" : "LISTENING FOR HEY JARVIS"} {voice.interim && <span>“{voice.interim}”</span>}</div>}
         <form className="u-cmd" onSubmit={(e: FormEvent) => { e.preventDefault(); send(prompt, "text"); }}>
           <span className="prompt-glyph">›</span>
-          <input id="u-cmd" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Jarvis, research the latest in AI and save a report to my documents…" />
+          <input id="u-cmd" value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={brain === "cloud" ? "Ask cloud JARVIS or give a connected PC a command…" : "Send a task to your Windows agent…"} />
           <select className="target-select" value={target} onChange={(e) => setTarget(e.target.value)}>
             <option value="auto">Auto-route</option>
             <option value="all">All online</option>
@@ -189,9 +232,15 @@ export function Universe() {
           <button type="button" className={`btn icon mic ${voice.mode === "push" && voice.listening ? "live" : ""}`} disabled={!voiceSupported}
             onClick={() => (voice.mode !== "off" ? voice.stop() : voice.start("push"))} title="Push to talk">{Icon.mic}</button>
           <button type="button" className={`btn icon ${voice.mode === "wake" ? "mic live" : "ghost"}`} disabled={!voiceSupported}
-            onClick={() => (voice.mode === "wake" ? voice.stop() : voice.start("wake"))} title="“Hey Jarvis” wake word">HEY</button>
-          <button className="btn" disabled={sending || !prompt.trim() || paused}>{Icon.send}Execute</button>
+            onClick={toggleWake} title="“Hey Jarvis” wake word">HEY</button>
+          <button className="btn" disabled={sending || !prompt.trim() || paused}>{Icon.send}{brain === "cloud" ? "Ask Jarvis" : "Execute"}</button>
         </form>
+        <div className="u-suggestions">
+          <span>Try</span>
+          {["Which PCs are online?", "Check system health", "Show my recent tasks"].map((q) => <button type="button" key={q}
+            onClick={() => { setPrompt(q); document.getElementById("u-cmd")?.focus(); }}>{q}</button>)}
+          {brain === "cloud" && !aiQ.data?.enabled && <button type="button" className="u-connect" onClick={() => nav("/settings")}>Connect ChatGPT ↗</button>}
+        </div>
       </div>
 
       {openTask && <TaskDrawer id={openTask} onClose={() => setOpenTask(null)} />}

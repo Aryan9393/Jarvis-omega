@@ -101,6 +101,8 @@ while ($true) {
           $tts.SpeakAsyncCancelAll()
           $dictation.Enabled = $true
           Emit @{ type = 'wake' }
+          # Audible acknowledgement without TTS feedback being mistaken for a command.
+          try { [System.Media.SystemSounds]::Asterisk.Play() } catch {}
         } elseif ($res.Grammar.Name -eq 'dictation' -and $state.listeningForCommand) {
           $dictation.Enabled = $false; $state.listeningForCommand = $false
           Emit @{ type = 'command'; text = $res.Text; confidence = $res.Confidence }
