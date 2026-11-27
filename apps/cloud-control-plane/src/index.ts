@@ -28,10 +28,18 @@ async function proxyDashboard(origin: string, pathname: string, ctx: ExecutionCo
     "cache-control": isIndex ? "no-cache" : "public, max-age=31536000, immutable",
     "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY",
   } });
-  const hit = await cache.match(key);
+  // Skip *all* legacy Cache API entries for HTML; older deploys may have stored
+  // index.html with a long TTL, and those entries survive new Worker versions.
+  const hit = isIndex ? null : await cache.match(key);
   if (hit) return asDashboardResponse(hit);
-  let res = await fetch(target, { cf: { cacheTtl: 300 } } as RequestInit);
-  if (res.status === 404 && !/\.[a-z0-9]+$/i.test(pathname)) res = await fetch(origin.replace(/\/$/, "") + "/index.html");
+  // The GitHub Actions dashboard branch changes index.html on every deployment.
+  // It must be fetched fresh; otherwise Cloudflare can keep serving an old JS bundle
+  // for five minutes even after the latest dashboard is published.
+  const freshHtml = `${origin.replace(/\/$/, "")}/index.html?jarvis_fresh=${Math.floor(Date.now() / 30000)}`;
+  let res = await fetch(isIndex && (pathname === "/" || pathname === "/index.html") ? freshHtml : target, isIndex
+    ? { cf: { cacheTtl: 0 } } as RequestInit
+    : { cf: { cacheTtl: 300 } } as RequestInit);
+  if (res.status === 404 && !/\.[a-z0-9]+$/i.test(pathname)) res = await fetch(freshHtml, { cf: { cacheTtl: 0 } } as RequestInit);
   const out = asDashboardResponse(res);
   if (res.ok && !isIndex) ctx.waitUntil(cache.put(key, out.clone()));
   return out;
@@ -385,7 +393,8 @@ export default {
     // Non-API routes: serve the embedded dashboard (GET/HEAD only).
     if (!url.pathname.startsWith("/api/") && (req.method === "GET" || req.method === "HEAD")) {
       if (!ASSETS["/index.html"] && env.DASHBOARD_ORIGIN) {
-        try { return await proxyDashboard(env.DASHBOARD_ORIGIN, url.pathname, ctx); } catch { /* fall back to landing */ }
+        try { return await proxyDashboard(env.DASHBOARD_ORIGIN, url.pathname, ctx); }
+        catch (e) { console.error("Dashboard proxy failed", e instanceof Error ? e.message : "unknown"); /* fall back to landing */ }
       }
       return serveStatic(url.pathname);
     }
