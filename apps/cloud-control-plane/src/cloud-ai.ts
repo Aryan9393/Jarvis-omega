@@ -246,8 +246,8 @@ const TOOL = [{ type: "namespace", name: "jarvis", description: "Issue audited c
   parameters: { type: "object", properties: {
     device_id: { type: "string", description: "Exact ID of a listed connected device" },
     action: { type: "string", enum: [...ALL_ACTIONS] },
-    arguments: { type: "object", description: "Action arguments. Use {} for actions without arguments.", additionalProperties: true },
-  }, required: ["device_id", "action", "arguments"], additionalProperties: false },
+    args_json: { type: "string", description: "JSON object string of action arguments, e.g. '{\"text\":\"Hello\"}' for message.show or '{}' for none." },
+  }, required: ["device_id", "action", "args_json"], additionalProperties: false },
 }]}];
 
 export async function cloudChat(req: Request, env: Env, user: AuthedUser) {
@@ -287,11 +287,12 @@ export async function cloudChat(req: Request, env: Env, user: AuthedUser) {
         if (!device.online) throw new Error("Device is offline");
         if (!ALL_ACTIONS.has(args.action)) throw new Error("Unsupported action");
         if (!allowSensitive && !SAFE_ACTIONS.has(args.action)) throw new Error("Enable sensitive controls for this chat request first");
-        if (typeof args.arguments !== "object" || Array.isArray(args.arguments) || args.arguments === null || JSON.stringify(args.arguments).length > 8000)
+        const actionArgs = JSON.parse(args.args_json ?? "{}");
+        if (typeof actionArgs !== "object" || Array.isArray(actionArgs) || actionArgs === null || JSON.stringify(actionArgs).length > 8000)
           throw new Error("Action arguments are invalid or too large");
         const queued = await createTask(env, { userId: user.id, prompt: `Cloud AI: ${args.action}`,
           target: device.id, source: "text", kind: "control", controlAction: args.action,
-          controlArgs: args.arguments, defaultDeviceId: user.settings.defaultDeviceId, ip: clientIp(req),
+          controlArgs: actionArgs, defaultDeviceId: user.settings.defaultDeviceId, ip: clientIp(req),
         });
         output = { status: "queued", taskId: queued.task.id, device: device.name };
         dispatched.push({ taskId: queued.task.id, action: args.action, device: device.name });
