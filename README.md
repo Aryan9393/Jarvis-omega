@@ -1,4 +1,69 @@
-# J.A.R.V.I.S. OMEGA
+# A.R.Y.A.N. — Adaptive Reasoning, Your Automation Nexus
+
+> **Version 2.0.0 / local-first Windows edition.** A.R.Y.A.N. is a native, animated Windows assistant with a
+> machine-local task engine, local Codex or Claude selection, offline speech recognition for **“Hey Aryan”**
+> (legacy “Hey Jarvis” also works), an integrated REA 6.10.1 analysis runtime and a `aryan` / `jarvis` CMD entry point.
+> The Supabase control plane is **optional** and used only for dispatching authenticated commands to other
+> paired computers. The old JARVIS dashboard, agent and Master sources remain in the repository for compatibility.
+
+### Install the new local edition
+
+1. Download **`ARYAN-Setup.exe`** from the GitHub Actions **JARVIS-installers** artifact and run it on Windows 10/11.
+   The combined installer includes the Windows agent, the animated `ARYAN-Desktop.exe`, both CMD launchers,
+   Codex runtime and native REA analysis tool. It installs per-user, with no administrator elevation.
+2. Choose your workspace, browser, local AI provider and **Hey Aryan** voice preference. Optionally enter a
+   Supabase API URL and pairing code if you want to control *other* PCs; leave them blank for local-only use.
+3. Launch **A.R.Y.A.N. Desktop**, or open a **new** Command Prompt and type `aryan` (or the compatible `jarvis`).
+4. Type `aryan ai-login` once to sign into the **official Codex CLI locally** with ChatGPT. No hosted OAuth client
+   ID or online dashboard login is required for on-PC Codex. The AI model itself still uses the internet.
+5. Ask A.R.Y.A.N. to open apps, research, organize files, operate the scoped terminal or analyze a project with REA.
+   Local jobs, traces and memory stay on this PC. Approve screen capture and irreversible operations when prompted.
+6. The **Local Settings & Vault** screen lets you expand approved folders and explicitly enable full local
+   terminal mode if desired. This is a broad grant; it is off by default. Remote PCs enforce their own limits.
+
+| CMD command | Function |
+|---|---|
+| `aryan` / `jarvis` | Interactive, local-first AI console |
+| `aryan desktop` | Launch animated native Windows desktop |
+| `aryan ai-login` | Local Codex sign-in via the official ChatGPT browser flow |
+| `aryan chat "open my project"` | Dispatch a request to the local agent |
+| `aryan voice on` / `aryan voice off` | Toggle offline wake-word listener |
+| `aryan rea C:\\Projects\\MyApp` | Analyze an authorized project using bundled REA |
+| `aryan local-info` | Inspect local AI and agent readiness |
+| `aryan remote-login`, `aryan devices` | Sign in to optional relay, view other paired devices |
+| `aryan message PC-NAME "Hello"` | Send a visible message to an authorized remote PC |
+| `aryan remote-screen PC-NAME` | Ask the target PC for screen consent and save an image locally |
+| `aryan remote-ls PC-NAME [folder]` | Browse a remote PC's approved files |
+| `aryan remote-get PC-NAME "C:\\path\\file.txt"` | Download an approved remote file into Documents/ARYAN/Downloads |
+| `aryan remote-put PC-NAME "C:\\file.txt" "D:\\Approved"` | Upload a local file into an approved remote folder (16 MB max) |
+| `aryan remote-control PC-NAME power.restart '{}' --confirm` | Request an authenticated remote restart with explicit confirmation |
+
+Local actions are authenticated over a per-user IPC channel, and are **never uploaded to Supabase**. Screen
+capture always requires on-screen permission; sensitive remote instructions require confirmation, and a
+queued remote command is not reported as completed until its target executes it. No permission-bypass or
+privileged background service is installed.
+
+The standalone `ARYAN-Uninstall.exe` removes A.R.Y.A.N. and legacy JARVIS installations. It asks whether to
+retain or remove local user data, memory, the password vault and logs.
+
+### Build / verify
+
+```bash
+npm ci
+npm run typecheck
+npm run build:agent
+npm run build:master
+node tests/e2e/local-first.mjs
+```
+
+The native `.exe` and Inno Setup package require the included GitHub Actions Windows runner. Inspect the
+**Build, test & ship** run and download the artifact after the Windows install/uninstall smoke tests succeed.
+REA is pinned to `rea-agents@6.10.1`, matching the provided REA source archive (MIT licensed); external native
+reverse-engineering engines such as Ghidra remain optional and are not silently installed.
+
+---
+
+## Previous J.A.R.V.I.S. OMEGA documentation (legacy hosted edition)
 
 > **v1.4 migration in progress (2026-11-28):** The target architecture is now **Supabase Edge Functions + private PostgreSQL** for backend operations, **InfinityFree** for the static frontend, and standalone Windows Agent / Master installers. The old Cloudflare Worker is still serving the previous system while Supabase cutover is unverified. This repository includes the new backend port, native Master desktop source, working central CLI, and an InfinityFree `htdocs` packager. **Do not assume existing D1 accounts or devices automatically appear in Supabase.** See [Supabase backend](supabase/README.md) and [InfinityFree deployment](INFINITYFREE-DEPLOYMENT.md).
 

@@ -107,6 +107,12 @@ async function main() {
       const prov = flag("provider"); if (prov === "codex" || prov === "claude") p.provider = prov;
       const term = flag("terminal"); if (term === "off" || term === "scoped" || term === "full") p.terminal = term;
       const v = flag("voice"); if (v) p.voice = v === "true";
+      const rea = flag("rea");
+      if (rea === "true") {
+        const entry = path.join(paths.appDir, "node_modules", "rea-agents", "scripts", "rea.mjs");
+        if (!fs.existsSync(entry)) throw new Error("REA was requested but the built-in REA runtime is missing from this installation");
+        p.rea = { enabled: true, command: process.execPath, args: [entry, "mcp"] };
+      } else if (rea === "false") p.rea = { enabled: false };
       savePolicy(p);
       fs.mkdirSync(p.workspaceDir, { recursive: true });
       const url = flag("url"); if (url) saveConfig({ ...loadConfig(), apiUrl: url.replace(/\/$/, ""), dashboardUrl: url.replace(/\/$/, "") });

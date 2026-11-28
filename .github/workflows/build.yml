@@ -37,7 +37,9 @@ jobs:
           for i in $(seq 1 60); do curl -sf localhost:8787/api/health && break; sleep 1; done
       - run: node tests/integration/run.mjs
       - run: node scripts/build/build-agent.mjs
+      - run: node scripts/build/build-master.mjs
       - run: node tests/e2e/agent-e2e.mjs
+      - run: node tests/e2e/local-first.mjs
       - if: failure()
         run: if test -f /tmp/wrangler.log; then tail -100 /tmp/wrangler.log; else echo "No control-plane log was created before the failure"; fi
 
@@ -107,9 +109,15 @@ jobs:
           New-Item -ItemType Directory -Force "$stage/bin" | Out-Null
           Copy-Item dist/master/master.cjs "$stage/app/master.cjs"
           Copy-Item dist/master/jarvis.cmd "$stage/bin/jarvis.cmd"
+          Copy-Item dist/master/aryan.cmd "$stage/bin/aryan.cmd"
           Push-Location "$stage/app"
           npm install --omit=dev --no-audit --no-fund
+          # Embed REA's published, precompiled Windows CLI + MCP runtime in the
+          # same installation as Codex. Pinned to the user-supplied REA release.
+          npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund rea-agents@6.10.1
           Pop-Location
+          if (-not (Test-Path "$stage/app/node_modules/rea-agents/dist/mcp/main.js")) { throw "Bundled REA runtime is missing" }
+          & "$stage/runtime/node.exe" "$stage/app/node_modules/rea-agents/scripts/rea.mjs" --version
           $codex = Get-ChildItem -Recurse "$stage/app/node_modules/@openai" -Filter codex.exe | Select-Object -First 1
           if (-not $codex) { throw "codex.exe missing from runtime" }
           Write-Host "Codex: $($codex.FullName)"
@@ -127,6 +135,11 @@ jobs:
           & $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll "/out:$output" "/win32icon:$icon" "$source"
           if ($LASTEXITCODE -ne 0) { throw "Native master desktop failed to compile" }
           Get-Item dist/win/bin/JARVIS-Desktop.exe | Format-List Name,Length
+          $aryanSource = (Resolve-Path 'apps\master-desktop\ARYAN-Desktop.cs').Path
+          $aryanOutput = [System.IO.Path]::GetFullPath('dist\win\bin\ARYAN-Desktop.exe')
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll /reference:System.Web.Extensions.dll "/out:$aryanOutput" "/win32icon:$icon" "$aryanSource"
+          if ($LASTEXITCODE -ne 0) { throw "A.R.Y.A.N. native desktop failed to compile" }
+          Get-Item dist/win/bin/ARYAN-Desktop.exe | Format-List Name,Length
       - name: Install Inno Setup if needed
         shell: pwsh
         run: |
@@ -136,13 +149,16 @@ jobs:
         run: |
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          $ver = if ($env:GITHUB_REF -like "refs/tags/v*") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "1.4.0" }
+          $ver = if ($env:GITHUB_REF -like "refs/tags/v*") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "2.0.0" }
           & $iscc "/DAppVersion=$ver" "/DDefaultApiUrl=$env:API_URL" "/DStage=..\..\dist\win" apps/windows-installer/jarvis.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           & $iscc "/DAppVersion=$ver" "/DStage=..\..\dist\win" apps/windows-installer/master.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC (master) failed" }
           & $iscc "/DAppVersion=$ver" apps/windows-installer/cleaner.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC (cleaner) failed" }
+          # Retain legacy filenames so existing bookmarks and automation keep working.
+          Copy-Item dist/ARYAN-Setup.exe dist/JARVIS-Setup.exe
+          Copy-Item dist/JARVIS-Uninstall.exe dist/ARYAN-Uninstall.exe
           Get-Item dist/JARVIS-Setup.exe, dist/Jarvis-Master-Setup.exe, dist/JARVIS-Uninstall.exe | Format-List Name, Length
       - name: Smoke test — silent install, startup task, agent running, uninstall cleanup
         shell: pwsh
@@ -152,6 +168,10 @@ jobs:
           if (-not $p.WaitForExit(300000)) { throw "installer timed out" }
           $app = "$env:LOCALAPPDATA\Programs\JARVIS"
           if (-not (Test-Path "$app\app\agent.cjs")) { Get-Content install.log -Tail 50; throw "agent not installed" }
+          if (-not (Test-Path "$app\bin\ARYAN-Desktop.exe")) { throw "A.R.Y.A.N. desktop not installed" }
+          if (-not (Test-Path "$app\app\node_modules\rea-agents\scripts\rea.mjs")) { throw "Built-in REA not installed" }
+          & "$app\bin\aryan.cmd" help
+          if ($LASTEXITCODE -ne 0) { throw "aryan CLI did not start" }
           schtasks /Query /TN "JARVIS OMEGA\Agent" /FO LIST
           if ($LASTEXITCODE -ne 0) { throw "startup task not registered" }
           Start-Sleep -Seconds 12
@@ -184,6 +204,9 @@ jobs:
         with:
           name: JARVIS-installers
           path: |
+            dist/ARYAN-Setup.exe
+            dist/ARYAN-Uninstall.exe
+            dist/win/bin/ARYAN-Desktop.exe
             dist/JARVIS-Setup.exe
             dist/Jarvis-Master-Setup.exe
             dist/win/bin/JARVIS-Desktop.exe
@@ -196,23 +219,29 @@ jobs:
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.0.0' }}
           target_commitish: ${{ github.sha }}
-          name: J.A.R.V.I.S. OMEGA ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
+          name: A.R.Y.A.N. ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v2.0.0' }}
           make_latest: true
           files: |
+            dist/ARYAN-Setup.exe
+            dist/ARYAN-Uninstall.exe
+            dist/win/bin/ARYAN-Desktop.exe
             dist/JARVIS-Setup.exe
             dist/Jarvis-Master-Setup.exe
             dist/win/bin/JARVIS-Desktop.exe
             dist/JARVIS-Uninstall.exe
           body: |
             **Windows files below:**
+            - `ARYAN-Setup.exe` — the combined local AI, native neural desktop, Codex, REA, voice, permissions and optional remote-device relay.
+            - `ARYAN-Uninstall.exe` — fully removes the installed app (asks whether to retain local user data).
+            - `ARYAN-Desktop.exe` — the native desktop binary; requires the combined installer/runtime.
             - `JARVIS-Setup.exe` — the device agent (no admin rights needed). Enter the verified Supabase API base URL and a pairing code during setup. A prefilled URL is available only when the `JARVIS_API_URL` repository variable is configured.
             - `Jarvis-Master-Setup.exe` — installs the native desktop and `jarvis` CLI command. Configure its API with `jarvis config https://PROJECT.supabase.co/functions/v1/jarvis-api` after migrating the backend.
             - `JARVIS-Desktop.exe` — the native desktop binary; requires the Master install runtime and support files.
             - `JARVIS-Uninstall.exe` — standalone cleaner; removes the agent and Master, unregisters startup and PATH, and offers to retain user data.
 
-            New in 1.4.0: independent native Master desktop, real command-line client, Supabase backend migration source, and InfinityFree frontend packaging. Hosted ChatGPT OAuth still requires a real approved client and a successful Supabase deployment; no provider is simulated.
+            New in 2.0.0: A.R.Y.A.N. is local-first. `aryan` or `jarvis` launches the CMD CLI; `aryan desktop` opens the animated native desktop, and `aryan ai-login` uses official local Codex sign-in. REA 6.10.1 is bundled, and "Hey Aryan" wakes the local assistant. The Supabase relay is only used to reach separately paired PCs; no hosted ChatGPT OAuth setup is needed for local AI.
             Windows SmartScreen may warn (not code-signed yet): "More info → Run anyway".
       - name: Surface release publishing restrictions
         if: steps.publish_release.outcome == 'failure'

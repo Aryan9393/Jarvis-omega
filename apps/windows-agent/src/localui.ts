@@ -1,8 +1,10 @@
 // Local-only settings page (127.0.0.1, random port, random token). Used for things that must never pass
 // through the cloud: adding credentials to the DPAPI vault, and pairing this PC with a one-time code.
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
+import path from "node:path";
 import { pair } from "../../../packages/device-manager/src/index";
 import type { Agent } from "./agent";
 import { loadConfig, saveConfig, saveDeviceSecret, savePolicy } from "./core/config";
@@ -31,6 +33,13 @@ button.del{border-color:rgba(255,93,108,.5);background:rgba(255,93,108,.1);color
 <p class="mono">Offline on this PC. Say “Hey Jarvis”, wait for the listening cue, then give your command. Microphone audio stays local; voice detection can be disabled at any time.</p>
 <div class="row"><span id="voice-state" class="mono">Checking…</span><button id="voice-toggle" onclick="toggleVoice()">Enable wake word</button></div>
 <div id="voice-msg" class="msg"></div><p class="mono">Requires an English Windows speech recognizer (Settings → Time &amp; language → Speech). You can also toggle Voice Assistant from the tray icon.</p></div>
+<div class="card" id="power"><h2>A.R.Y.A.N. · Local permissions</h2>
+<p class="mono">Your own local policy controls what A.R.Y.A.N. can do on this Windows account. Remote-device permissions remain separately restricted by the remote control plane and cannot be widened here.</p>
+<div class="row"><span id="terminal-state" class="mono">Checking terminal policy…</span><button id="terminal-toggle" onclick="toggleTerminal()">Change local terminal access</button></div>
+<p class="mono">Full local terminal access can modify files outside your workspace. Enable it only if you trust this installation and want A.R.Y.A.N. to act across your PC. Irreversible actions still need approval.</p>
+<div id="folder-list" class="mono"></div><label>Add a local folder A.R.Y.A.N. may work in</label>
+<input id="add-folder" placeholder="C:\\Users\\YourName\\Projects"><button onclick="addFolder()">Approve folder</button>
+<div id="policy-msg" class="msg"></div></div>
 <div class="card" id="vault"><h2>Credential vault</h2>
 <p class="mono">Encrypted with Windows DPAPI for your Windows account. Passwords never leave this PC and are never shown to the AI — JARVIS types them straight into the login page.</p>
 <div id="list"></div>
@@ -42,8 +51,12 @@ async function call(path,body){const r=await fetch(path,{method:body?'POST':'GET
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function load(){try{const s=await call('/api/state');document.getElementById('pstate').textContent=s.paired?('Paired as '+s.name+' · '+s.apiUrl):'Not paired';if(s.apiUrl)document.getElementById('url').value=s.apiUrl;
 document.getElementById('voice-state').textContent=s.voiceEnabled?(s.voiceRunning?'Always listening for “Hey Jarvis”':'Enabled · speech engine is starting or unavailable'):'Wake word disabled';document.getElementById('voice-toggle').textContent=s.voiceEnabled?'Disable wake word':'Enable wake word';
+document.getElementById('terminal-state').textContent='Local terminal: '+s.terminal;document.getElementById('terminal-toggle').textContent=s.terminal==='full'?'Return to scoped':'Enable full local terminal';
+document.getElementById('folder-list').textContent='Approved directories: '+s.approvedDirs.join(' · ');
 const v=await call('/api/vault');document.getElementById('list').innerHTML=v.items.length?v.items.map(i=>'<div class="row"><span>'+esc(i.domain)+' <span class="mono">· '+esc(i.username)+'</span></span><button class="del" onclick="del(\\''+esc(i.domain)+'\\',\\''+esc(i.username)+'\\')">Remove</button></div>').join(''):'<p class="mono">No saved credentials.</p>'}catch(e){document.getElementById('vmsg').innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
 async function toggleVoice(){const m=document.getElementById('voice-msg');try{const s=await call('/api/state');await call('/api/voice',{enabled:!s.voiceEnabled});m.innerHTML='<span class="ok">Voice preference saved.</span>';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
+async function toggleTerminal(){const m=document.getElementById('policy-msg');try{const s=await call('/api/state');const next=s.terminal==='full'?'scoped':'full';if(next==='full'&&!confirm('Allow the local AI to use a full terminal across this PC? This grants broad file and application powers. Destructive actions still require confirmation.'))return;await call('/api/policy',{terminal:next});m.textContent='Local policy saved.';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
+async function addFolder(){const m=document.getElementById('policy-msg');const name=document.getElementById('add-folder');try{if(!name.value.trim())return;await call('/api/policy',{addFolder:name.value.trim()});name.value='';m.textContent='Approved on this PC.';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
 async function add(){const m=document.getElementById('vmsg');try{await call('/api/vault/add',{domain:d.value,username:u.value,password:p.value});p.value='';m.innerHTML='<span class="ok">Saved.</span>';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
 async function del(domain,username){await call('/api/vault/remove',{domain,username});load()}
 async function doPair(){const m=document.getElementById('pmsg');m.textContent='Pairing…';try{const r=await call('/api/pair',{url:url.value,code:code.value,name:name.value});m.innerHTML='<span class="ok">Paired as '+esc(r.deviceName)+'. JARVIS is connecting.</span>';load()}catch(e){m.innerHTML='<span class="bad">'+esc(e.message)+'</span>'}}
@@ -77,7 +90,24 @@ export function startLocalUi(agent: Agent): Promise<string> {
     }
     try {
       if (url.pathname === "/api/state") return send(200, { paired: !!agent.cfg.deviceId, name: agent.cfg.deviceName, apiUrl: agent.cfg.apiUrl,
-        voiceEnabled: agent.policy.voice, voiceRunning: agent.voice.running() });
+        voiceEnabled: agent.policy.voice, voiceRunning: agent.voice.running(), terminal: agent.policy.terminal,
+        approvedDirs: agent.policy.approvedDirs });
+      if (url.pathname === "/api/policy" && req.method === "POST") {
+        if (body.terminal !== undefined) {
+          if (!["scoped", "full", "off"].includes(body.terminal)) throw new Error("Invalid terminal policy");
+          agent.policy.terminal = body.terminal;
+        }
+        if (body.addFolder !== undefined) {
+          const folder = String(body.addFolder ?? "").trim();
+          if (!folder || folder.length > 280 || !path.isAbsolute(folder) || !fs.existsSync(folder) || !fs.statSync(folder).isDirectory()) {
+            throw new Error("Provide the absolute path of an existing local folder");
+          }
+          agent.policy.approvedDirs = [...new Set([...agent.policy.approvedDirs, path.resolve(folder)])].slice(0, 24);
+        }
+        savePolicy(agent.policy);
+        agent.applyPermissions();
+        return send(200, { ok: true });
+      }
       if (url.pathname === "/api/voice" && req.method === "POST") {
         if (typeof body.enabled !== "boolean") throw new Error("Voice setting must be enabled or disabled");
         agent.policy.voice = body.enabled;

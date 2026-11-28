@@ -35,6 +35,8 @@ export const TOOLS = [
   { name: "memory_save", description: "Remember a durable fact or preference for future tasks. Never store passwords or secrets.",
     inputSchema: S({ category: { type: "string", enum: ["preference", "context", "project", "website", "application", "document", "workflow", "research"] }, content: str("The fact to remember") }, ["category", "content"]) },
   { name: "system_info", description: "CPU, memory, disk, uptime and battery for this PC.", inputSchema: S({}) },
+  { name: "remote_command", description: "Send a user-requested instruction to another explicitly named paired PC through the authenticated online relay. The relay only queues a task and the target PC enforces its own permissions. Never claim completion until the target reports it.",
+    inputSchema: S({ device: str("Exact name of the other paired computer"), instruction: str("Instruction to queue on that computer") }, ["device", "instruction"]) },
 ];
 
 export function runMcpServer() {

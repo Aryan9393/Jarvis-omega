@@ -18,7 +18,7 @@ $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine($culture)
 $rec.SetInputToDefaultAudioDevice()
 
 $wake = New-Object System.Speech.Recognition.Choices
-$wake.Add(@('hey jarvis', 'jarvis', 'ok jarvis'))
+$wake.Add(@('hey aryan', 'aryan', 'ok aryan', 'hey jarvis', 'jarvis', 'ok jarvis'))
 $wb = New-Object System.Speech.Recognition.GrammarBuilder
 $wb.Culture = $culture.Culture
 $wb.Append($wake)
@@ -26,7 +26,7 @@ $wakeGrammar = New-Object System.Speech.Recognition.Grammar($wb)
 $wakeGrammar.Name = 'wake'
 
 $stopChoices = New-Object System.Speech.Recognition.Choices
-$stopChoices.Add(@('jarvis stop', 'stop talking', 'jarvis cancel', 'never mind'))
+$stopChoices.Add(@('aryan stop', 'aryan cancel', 'jarvis stop', 'stop talking', 'jarvis cancel', 'never mind'))
 $sb = New-Object System.Speech.Recognition.GrammarBuilder
 $sb.Culture = $culture.Culture
 $sb.Append($stopChoices)

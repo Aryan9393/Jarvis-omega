@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ import { Vault } from "../../../packages/credential-vault/src/index";
 import { CloudClient, CloudError } from "../../../packages/device-manager/src/index";
 import { countEntries, deletePath, finishFileUpload, listDir, readFileBase64, readFileChunk, readTextFile, searchFiles, writeFileBase64, writeFileChunk } from "../../../packages/file-manager/src/index";
 import { Memory } from "../../../packages/memory/src/index";
-import { effectivePermissions, isAppAllowed, isPathAllowed, type EffectivePermissions, type LocalPolicy } from "../../../packages/permissions/src/index";
+import { effectivePermissions, ownerLocalPermissions, isAppAllowed, isPathAllowed, type EffectivePermissions, type LocalPolicy } from "../../../packages/permissions/src/index";
 import { REA_INSTRUCTIONS, reaMcpServer } from "../../../packages/rea-integration/src/index";
 import { backoff, inQuietHours, LocalMonitors } from "../../../packages/task-scheduler/src/index";
 import { spokenSummary, VoiceEngine } from "../../../packages/voice-engine/src/index";
@@ -45,6 +46,17 @@ interface Running {
   sideEffects: boolean;
 }
 
+interface LocalTaskView {
+  id: string;
+  prompt: string;
+  status: TaskStatus;
+  result: string | null;
+  error: string | null;
+  pendingInput: AgentTaskUpdate["pendingInput"];
+  events: { type: TaskEvent["type"]; data: Record<string, unknown> }[];
+  updatedAt: number;
+}
+
 export class Agent {
   cfg: AgentConfig = loadConfig();
   policy: LocalPolicy = loadPolicy();
@@ -67,6 +79,8 @@ export class Agent {
   codexBin: string | null;
   update: AgentSyncResponse["update"] = null;
   localUiUrl: string | null = null;
+  // Local jobs stay on this machine; no prompt, screenshot, result or trace is uploaded.
+  private localTasks = new Map<string, LocalTaskView>();
   private stopping = false;
   private startupToastShown = false;
   private screenConsentUntil = 0;
@@ -166,8 +180,9 @@ export class Agent {
           metrics: collectMetrics(this.battery?.onBattery ?? null),
           capabilities: this.capabilities(),
           sessionActive: !this.locked,
-          activeTaskIds: [...this.running.keys()],
-          wait: this.running.size === 0,
+          // Never disclose local-only task IDs or activity to the remote relay.
+          activeTaskIds: [...this.running.keys()].filter((id) => !this.localTasks.has(id)),
+          wait: [...this.running.keys()].every((id) => this.localTasks.has(id)),
         });
         lastTick = Date.now();
         failures = 0;
@@ -335,6 +350,17 @@ export class Agent {
   }
 
   private async report(id: string, update: AgentTaskUpdate) {
+    const local = this.localTasks.get(id);
+    if (local) {
+      if (update.status) local.status = update.status;
+      if (update.result !== undefined) local.result = redact(update.result);
+      if (update.error !== undefined) local.error = redact(update.error);
+      if (update.pendingInput !== undefined) local.pendingInput = update.pendingInput;
+      if (update.events) local.events.push(...update.events.map((event) => ({ type: event.type, data: event.data })));
+      if (local.events.length > 120) local.events.splice(0, local.events.length - 120);
+      local.updatedAt = Date.now();
+      return;
+    }
     const previous = this.reportChains.get(id) ?? Promise.resolve();
     const next = previous.then(() => this.sendReport(id, update));
     this.reportChains.set(id, next);
@@ -381,6 +407,30 @@ export class Agent {
     if (run.task.source === "agent-voice" && this.voice.running()) {
       this.voice.say(status === "COMPLETED" ? spokenSummary(result ?? "Done.") : `I'm afraid that didn't work. ${spokenSummary(error ?? "")}`);
     }
+  }
+
+  /** The local desktop/CLI calls these over the existing per-user authenticated pipe. */
+  private submitLocal(prompt: string, source: "text" | "agent-voice" = "text") {
+    const input = prompt.trim();
+    if (!input || input.length > 12000) throw new Error("Enter a request (maximum 12,000 characters).");
+    if (this.paused) throw new Error("Automation is paused on this PC.");
+    if (this.opts.safeMode) throw new Error("Agent safe mode is active. Restart after checking the logs.");
+    if (this.running.size >= Math.max(1, this.policy.maxConcurrentTasks)) throw new Error("A.R.Y.A.N. is busy; finish the current task first.");
+    const id = `local-${crypto.randomUUID()}`;
+    this.localTasks.set(id, { id, prompt: input, status: "QUEUED", result: null, error: null, pendingInput: null, events: [], updatedAt: Date.now() });
+    // Bound local memory: completed entries are also retained in the existing SQLite memory store.
+    if (this.localTasks.size > 80) {
+      for (const [key, value] of this.localTasks) {
+        if (this.localTasks.size <= 60) break;
+        if (["COMPLETED", "FAILED", "CANCELLED"].includes(value.status)) this.localTasks.delete(key);
+      }
+    }
+    this.accept({ id, kind: "agent", source, prompt: input, controlAction: null, controlArgs: null, retryOf: null, threadId: null });
+    return { id, status: "QUEUED" };
+  }
+
+  private forTask(run: Running): EffectivePermissions {
+    return this.localTasks.has(run.task.id) ? ownerLocalPermissions(this.policy) : this.perms;
   }
 
   cancel(id: string, reason: string) {
@@ -514,6 +564,7 @@ export class Agent {
   private async runAgentTask(run: Running) {
     if (this.perms.provider === "claude") return this.runClaudeTask(run);
     const t = run.task;
+    const taskPerms = this.forTask(run);
     if (!this.codexBin || this.codex === "missing") return this.finish(run, "FAILED", null, "Codex is not installed on this PC. Reinstall JARVIS.");
     if (this.codex !== "ready") {
       await this.refreshCodexStatus();
@@ -522,12 +573,19 @@ export class Agent {
     this.setStatus(run, "PLANNING");
     this.locked = await isWorkstationLocked();
     const overrides: string[] = [`mcp_servers.jarvis.env.JARVIS_TASK_ID=${JSON.stringify(t.id)}`];
+    if (this.localTasks.has(t.id) && taskPerms.rea) {
+      const rea = reaMcpServer(this.policy, true);
+      if (rea?.command) {
+        overrides.push(`mcp_servers.rea.command=${JSON.stringify(rea.command)}`);
+        overrides.push(`mcp_servers.rea.args=${JSON.stringify(rea.args ?? [])}`);
+      } else if (rea?.url) overrides.push(`mcp_servers.rea.url=${JSON.stringify(rea.url)}`);
+    }
     const pwCli = findPlaywrightMcp();
     if (pwCli && this.browser.available()) {
       try {
         const ep = await this.browser.ensure({ headless: this.locked });
-        const args = [pwCli, "--cdp-endpoint", ep, "--output-dir", path.join(this.perms.workspaceDir, ".browser-output")];
-        if (this.perms.browserDomains.length) args.push("--allowed-origins", this.perms.browserDomains.flatMap((d) => [`https://${d}`, `https://*.${d}`]).join(";"));
+        const args = [pwCli, "--cdp-endpoint", ep, "--output-dir", path.join(taskPerms.workspaceDir, ".browser-output")];
+        if (taskPerms.browserDomains.length) args.push("--allowed-origins", taskPerms.browserDomains.flatMap((d) => [`https://${d}`, `https://*.${d}`]).join(";"));
         overrides.push(`mcp_servers.playwright.args=[${args.map((x) => JSON.stringify(x)).join(", ")}]`);
       } catch (e: any) {
         run.events.push({ type: "log", data: { message: `Browser unavailable: ${e.message}` } });
@@ -541,15 +599,15 @@ export class Agent {
     if (!resume && /\b(continue|resume|pick up)\b.*\b(previous|last|my)\b.*\btask\b/i.test(t.prompt)) resume = this.memory.lastThreadId();
     if (t.source === "retry" && resume) prompt = `This is a retry of a task that stopped before finishing. FIRST check what was already done (files, pages, messages) and do NOT repeat any completed step, especially anything irreversible. Then finish the task:\n${t.prompt}`;
     const fullPrompt = buildTaskPrompt(prompt, {
-      deviceName: this.cfg.deviceName, otherDevices: [], perms: this.perms, memories, recent, desktopAvailable: !this.locked,
-      source: t.source, reaInstructions: this.perms.rea ? REA_INSTRUCTIONS : undefined,
+      deviceName: this.cfg.deviceName, otherDevices: [], perms: taskPerms, memories, recent, desktopAvailable: !this.locked,
+      source: t.source, reaInstructions: taskPerms.rea ? REA_INSTRUCTIONS : undefined,
     });
 
     for (let attempt = 1; attempt <= 2; attempt++) {
       const flush = setInterval(() => this.flushEvents(run), 1500);
       const handle = runCodex({
-        bin: this.codexBin!, codexHome: paths.codexHome, prompt: fullPrompt, cwd: this.perms.workspaceDir,
-        addDirs: this.perms.approvedDirs, sandbox: this.policy.codexSandbox, resumeThreadId: resume, overrides,
+        bin: this.codexBin!, codexHome: paths.codexHome, prompt: fullPrompt, cwd: taskPerms.workspaceDir,
+        addDirs: taskPerms.approvedDirs, sandbox: this.policy.codexSandbox, resumeThreadId: resume, overrides,
         env: { JARVIS_DATA_DIR: process.env.JARVIS_DATA_DIR ?? "" },
         onEvent: (ev) => this.onCodexEvent(run, ev),
         onStderr: (l) => log.debug(`codex: ${l}`),
@@ -585,6 +643,7 @@ export class Agent {
   /** Alternative brain: Claude via the Anthropic API, using the jarvis tools (no browser automation in this version). */
   private async runClaudeTask(run: Running) {
     const t = run.task;
+    const taskPerms = this.forTask(run);
     const apiKey = process.env.ANTHROPIC_API_KEY || (await this.vault.forHost("anthropic.com").then((c) => c?.password).catch(() => null));
     if (!apiKey) return this.finish(run, "FAILED", null, "No Anthropic API key. Add one in the JARVIS credential vault (domain anthropic.com, any username) or set ANTHROPIC_API_KEY, or switch this PC's provider back to Codex.");
     this.setStatus(run, "PLANNING");
@@ -593,7 +652,7 @@ export class Agent {
     const memories = [...this.memory.list("preference", 15), ...this.memory.search(t.prompt, 8)]
       .filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i).map((m) => ({ category: m.category, content: m.content }));
     const fullPrompt = buildTaskPrompt(t.prompt, {
-      deviceName: this.cfg.deviceName, otherDevices: [], perms: this.perms, memories, recent, desktopAvailable: !this.locked, source: t.source,
+      deviceName: this.cfg.deviceName, otherDevices: [], perms: taskPerms, memories, recent, desktopAvailable: !this.locked, source: t.source,
     });
     const tools = CLAUDE_TOOLS.map((x) => ({ name: x.name, description: x.description, input_schema: x.inputSchema }));
     const history = t.threadId ? safeParseJson(this.memory.get(`claude_thread:${t.threadId}`)) : [];
@@ -662,8 +721,39 @@ export class Agent {
     if (method === "ping") return "pong";
     if (method === "status") return {
       version: AGENT_VERSION, paired: !!this.cfg.deviceId, device: this.cfg.deviceName, connected: this.connected, paused: this.paused,
-      codex: this.codex, running: [...this.running.values()].map((r) => ({ id: r.task.id, status: r.status })), safeMode: this.opts.safeMode,
+      codex: this.codex, voiceEnabled: this.policy.voice, running: [...this.running.values()].map((r) => ({ id: r.task.id, status: r.status })), safeMode: this.opts.safeMode,
     };
+    if (method === "local.submit") return this.submitLocal(String(params.prompt ?? ""));
+    if (method === "local.status") {
+      const task = this.localTasks.get(String(params.id ?? ""));
+      if (!task) throw new Error("Local task not found. Completed tasks are also in local memory.");
+      return task;
+    }
+    if (method === "local.respond") {
+      const id = String(params.id ?? "");
+      const run = this.running.get(id);
+      if (!this.localTasks.has(id) || !run?.waiting) throw new Error("No local approval or question is pending for that task.");
+      const response = run.waiting;
+      run.waiting = null;
+      response({ approved: params.approved === true, text: String(params.text ?? "").slice(0, 2000) || null });
+      return { ok: true };
+    }
+    if (method === "local.cancel") {
+      const id = String(params.id ?? "");
+      if (!this.localTasks.has(id)) throw new Error("Not a local task");
+      this.cancel(id, "Cancelled locally by owner");
+      return { ok: true };
+    }
+    if (method === "local.voice") {
+      if (typeof params.enabled !== "boolean") throw new Error("Expected a boolean voice preference");
+      this.policy.voice = params.enabled;
+      const { savePolicy } = await import("./core/config");
+      savePolicy(this.policy);
+      if (params.enabled) this.startVoice(); else { this.voice.stop(); this.tray.setVoice(false); }
+      return { ok: true, voice: params.enabled };
+    }
+    if (method === "local.rea") return { installed: fs.existsSync(path.join(paths.appDir, "node_modules", "rea-agents", "scripts", "rea.mjs")), enabled: this.policy.rea.enabled };
+    if (method === "local.ui") return { url: this.localUiUrl };
     if (method === "reload") { this.cfg = loadConfig(); this.client = null; this.applyPermissions(); this.tray.setPaired(!!this.cfg.deviceId); return "ok"; }
     if (method === "quit") { setTimeout(() => this.shutdown(0), 50); return "bye"; }
     if (method === "tool") return this.runTool(String(params.taskId ?? ""), String(params.name ?? ""), params.args ?? {});
@@ -674,8 +764,9 @@ export class Agent {
     const run = this.running.get(taskId);
     if (!run) throw new Error("This tool call does not belong to an active JARVIS task");
     if (this.paused || run.cancelled) throw new Error("Automation is paused or the task was cancelled. Stop now.");
+    const taskPerms = this.forTask(run);
     const needConfirm = async (action: string, details: string) => {
-      if (this.perms.autonomy !== "confirm-all") return;
+      if (taskPerms.autonomy !== "confirm-all") return;
       const r = await this.askUser(run, { kind: "confirmation", action, details, risk: "medium" });
       if (!r.approved) throw new Error(`User denied: ${action}`);
     };
@@ -692,21 +783,21 @@ export class Agent {
       case "vault_fill_login": {
         if (!Vault.available()) throw new Error("Credential vault is unavailable on this PC");
         const domain = String(a.domain).toLowerCase();
-        if (this.perms.browserDomains.length && !this.perms.browserDomains.some((d) => domain === d || domain.endsWith("." + d))) throw new Error(`${domain} is not an allowed browser domain`);
+        if (taskPerms.browserDomains.length && !taskPerms.browserDomains.some((d) => domain === d || domain.endsWith("." + d))) throw new Error(`${domain} is not an allowed browser domain`);
         const r = await this.browser.fillLogin(domain, this.vault, a.username);
         run.sideEffects = true;
         return `Filled ${r.filled.join(" and ")} on ${r.page}. Now click the sign-in / continue button.`;
       }
       case "list_apps": {
         const q = String(a.query ?? "").toLowerCase();
-        const apps = this.memory.apps().filter((x) => !q || x.name.toLowerCase().includes(q)).filter((x) => isAppAllowed(x.name, this.perms));
+        const apps = this.memory.apps().filter((x) => !q || x.name.toLowerCase().includes(q)).filter((x) => isAppAllowed(x.name, taskPerms));
         return apps.slice(0, 80).map((x) => x.name).join("\n") || "No matching applications.";
       }
       case "launch_app": {
         if (this.locked) throw new Error("The desktop is locked; desktop applications cannot be opened right now.");
         const app = this.memory.findApp(String(a.name));
         if (!app) throw new Error(`No installed application matches "${a.name}"`);
-        if (!isAppAllowed(app.name, this.perms)) throw new Error(`${app.name} is not in this PC's allowed applications`);
+        if (!isAppAllowed(app.name, taskPerms)) throw new Error(`${app.name} is not in this PC's allowed applications`);
         await needConfirm(`Open ${app.name}`, "Launch an application");
         await launchApp(app.appId);
         run.sideEffects = true;
@@ -715,44 +806,44 @@ export class Agent {
       case "list_windows": return JSON.stringify(await listWindows());
       case "focus_window": if (this.locked) throw new Error("Desktop is locked"); return (await focusWindow(Number(a.pid))) ? "Focused." : "Could not focus that window.";
       case "search_files": {
-        const r = searchFiles(String(a.query), this.perms.approvedDirs);
+        const r = searchFiles(String(a.query), taskPerms.approvedDirs);
         return r.hits.length ? r.hits.map((h) => `${h.path}  (${Math.round(h.size / 1024)} KB, modified ${new Date(h.modified).toLocaleString()})`).join("\n") + (r.truncated ? "\n(more results not shown)" : "") : "No matching files in the approved directories.";
       }
       case "read_file": {
         const p = path.resolve(String(a.path));
-        if (!isPathAllowed(p, this.perms)) throw new Error("That file is outside the approved directories");
+        if (!isPathAllowed(p, taskPerms)) throw new Error("That file is outside the approved directories");
         const r = readTextFile(p);
         return r.text + (r.truncated ? "\n…(truncated)" : "");
       }
       case "export_report": {
-        const dir = a.directory ? path.resolve(String(a.directory)) : path.join(this.perms.workspaceDir, "Reports");
-        if (!isPathAllowed(dir, this.perms)) throw new Error("That directory is not approved");
+        const dir = a.directory ? path.resolve(String(a.directory)) : path.join(taskPerms.workspaceDir, "Reports");
+        if (!isPathAllowed(dir, taskPerms)) throw new Error("That directory is not approved");
         const r = await exportReport({ title: String(a.title), markdown: String(a.markdown), format: a.format, dir, fileName: a.fileName, htmlToPdf: (h, p) => this.browser.htmlToPdf(h, p) });
         run.sideEffects = true;
         return `Saved and verified: ${r.path} (${Math.round(r.bytes / 1024)} KB)`;
       }
       case "run_command": {
-        if (a.name === "?") return this.perms.commands.map((c) => c.name).join(", ") || "No commands are allowlisted on this PC.";
-        const cmd = this.perms.commands.find((c) => c.name === a.name);
+        if (a.name === "?") return taskPerms.commands.map((c) => c.name).join(", ") || "No commands are allowlisted on this PC.";
+        const cmd = taskPerms.commands.find((c) => c.name === a.name);
         if (!cmd) throw new Error(`"${a.name}" is not an allowlisted command on this PC`);
         await needConfirm(`Run ${cmd.name}`, `${cmd.command} ${(cmd.args ?? []).join(" ")}`);
         run.sideEffects = true;
         return await runAllowlisted(cmd, run);
       }
       case "run_terminal": {
-        if (this.perms.terminal === "off") throw new Error("The terminal is disabled on this PC (local policy).");
-        const r = await runTerminal(String(a.command ?? ""), this.perms, { cwd: a.cwd ? String(a.cwd) : undefined });
+        if (taskPerms.terminal === "off") throw new Error("The terminal is disabled on this PC (local policy).");
+        const r = await runTerminal(String(a.command ?? ""), taskPerms, { cwd: a.cwd ? String(a.cwd) : undefined });
         run.sideEffects = true;
         return `[exit ${r.exitCode}${r.timedOut ? ", timed out" : ""}] (cwd ${r.cwd})\n${r.output}`;
       }
       case "send_message": {
-        if (!this.perms.messenger) throw new Error("Messenger is disabled on this PC");
+        if (!taskPerms.messenger) throw new Error("Messenger is disabled on this PC");
         if (this.locked) return "The screen is locked; the message was not shown.";
         await showMessage(String(a.title ?? "JARVIS").slice(0, 80), String(a.body ?? "").slice(0, 1000));
         return "Message shown on the screen.";
       }
       case "power_control": {
-        if (!this.perms.power) throw new Error("Power control is disabled on this PC");
+        if (!taskPerms.power) throw new Error("Power control is disabled on this PC");
         const action = String(a.action ?? "");
         if (!["shutdown", "restart", "sleep", "lock", "cancel"].includes(action)) throw new Error("action must be shutdown, restart, sleep, lock or cancel");
         if (action === "cancel") return (await cancelPower()) ? "Pending shutdown cancelled." : "Nothing to cancel.";
@@ -767,12 +858,12 @@ export class Agent {
         return `${action} done.`;
       }
       case "screen_capture": {
-        if (!this.perms.screen) throw new Error("Screen view is disabled on this PC");
+        if (!taskPerms.screen) throw new Error("Screen view is disabled on this PC");
         if (this.locked) throw new Error("The screen is locked");
         if (!(await this.ensureScreenConsent())) return "DENIED. The person on this PC did not approve screen viewing.";
         await screenIndicator();
         const base64 = await captureScreen();
-        const dir = path.join(this.perms.workspaceDir, ".screens");
+        const dir = path.join(taskPerms.workspaceDir, ".screens");
         fs.mkdirSync(dir, { recursive: true });
         const file = path.join(dir, `shot-${Date.now()}.png`);
         fs.writeFileSync(file, Buffer.from(base64, "base64"));
@@ -781,7 +872,7 @@ export class Agent {
       }
       case "delete_path": {
         const p = path.resolve(String(a.path ?? ""));
-        if (!isPathAllowed(p, this.perms)) throw new Error("That path is outside the approved directories");
+        if (!isPathAllowed(p, taskPerms)) throw new Error("That path is outside the approved directories");
         const n = countEntries(p);
         if (n > 20) {
           const r = await this.askUser(run, { kind: "confirmation", action: `Delete ${n} files under ${p}`, details: "This cannot be undone.", risk: "high" });
@@ -794,6 +885,21 @@ export class Agent {
       case "memory_search": return this.memory.search(String(a.query), 10).map((m) => `[${m.category}] ${m.content}`).join("\n") || "Nothing relevant in memory.";
       case "memory_save": { const m = this.memory.add(String(a.category), String(a.content)); return `Remembered (#${m.id}).`; }
       case "system_info": return JSON.stringify({ ...collectMetrics(this.battery?.onBattery ?? null), battery: this.battery, locked: this.locked, device: this.cfg.deviceName });
+      case "remote_command": {
+        const device = String(a.device ?? "").trim();
+        const instruction = String(a.instruction ?? "").trim();
+        if (!device || !instruction || device.length > 120 || instruction.length > 2000) throw new Error("Give a paired device name and a short instruction.");
+        if (!this.cfg.deviceId || !this.connected) throw new Error("Remote control requires pairing and an active connection. Local AI still works without the relay.");
+        if (/\b(delete|erase|format|shutdown|restart|upload|send file|transfer file|wipe)\b/i.test(instruction)) {
+          const approved = await this.askUser(run, { kind: "confirmation", action: `Send sensitive action to ${device}`, details: instruction, risk: "high" });
+          if (!approved.approved) return "DENIED. Remote command was not sent.";
+        }
+        const cloud = await this.ensureClient();
+        if (!cloud) throw new Error("The paired device relay is not available.");
+        const response = await cloud.command(`On the connected computer named ${device}, ${instruction}`);
+        run.sideEffects = true;
+        return `QUEUED on ${response.routedTo.join(", ") || device} as task ${response.task.id}. This only confirms relay acceptance, not execution.`;
+      }
     }
     throw new Error(`Unknown tool ${name}`);
   }
@@ -806,7 +912,7 @@ export class Agent {
       this.flushEvents(run);
       this.setStatus(run, "WAITING_FOR_INPUT", { pendingInput: { kind: p.kind, action: p.action, details: p.details, risk: p.risk } });
       this.notify("security", p.kind === "question" ? "JARVIS has a question" : "Approval needed", p.action);
-      if (run.task.source === "agent-voice" && this.voice.running()) this.voice.say(`I need your approval to ${p.action}. Please check the dashboard.`);
+      if (run.task.source === "agent-voice" && this.voice.running()) this.voice.say(`I need your approval to ${p.action}. Please check the A.R.Y.A.N. desktop.`);
     });
   }
 
@@ -830,11 +936,9 @@ export class Agent {
         if (ev.type === "error") log.warn(`voice: ${ev.message}`);
         if (ev.type === "command" && ev.text?.trim()) {
           if (ev.confidence < 0.35) return this.voice.say("Sorry, I didn't catch that.");
-          const c = await this.ensureClient();
-          if (!c || !this.connected) return this.voice.say("I can't reach the control plane at the moment.");
           try {
-            const r = await c.command(ev.text);
-            this.voice.say(r.routedTo.length > 1 ? `On it, across ${r.routedTo.length} computers.` : r.routedTo[0] === this.cfg.deviceName ? "On it." : `Sending that to ${r.routedTo[0]}.`);
+            this.submitLocal(ev.text, "agent-voice");
+            this.voice.say("On it. Let me take care of that.");
           } catch (e: any) { this.voice.say(e.message); }
         }
       });
@@ -845,7 +949,13 @@ export class Agent {
   private async onTray(a: TrayAction) {
     const dash = this.cfg.dashboardUrl ?? this.cfg.apiUrl;
     switch (a) {
-      case "open": if (dash) openUrl(dash); break;
+      case "open": {
+        const desktop = path.resolve(paths.appDir, "..", "bin", "ARYAN-Desktop.exe");
+        if (fs.existsSync(desktop)) spawn(desktop, [], { detached: true, stdio: "ignore", windowsHide: false }).unref();
+        else if (this.localUiUrl) openUrl(this.localUiUrl);
+        else if (dash) openUrl(dash);
+        break;
+      }
       case "devices": if (dash) openUrl(dash + "/#/devices"); break;
       case "tasks": if (dash) openUrl(dash + "/#/tasks"); break;
       case "voice": if (this.voice.running()) { this.voice.stop(); this.tray.setVoice(false); } else this.startVoice(); break;

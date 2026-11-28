@@ -137,6 +137,23 @@ export function effectivePermissions(cloud: Partial<PermissionProfile> | null, l
   };
 }
 
+/** An owner sitting at this Windows account uses its own local policy, not a cloud profile.
+ * Remote tasks still go through effectivePermissions(cloud, local), so remote permissions
+ * cannot be widened just because the local assistant is enabled. */
+export function ownerLocalPermissions(local: LocalPolicy): EffectivePermissions {
+  return effectivePermissions({
+    ...DEFAULT_PERMISSIONS,
+    workspaceDir: local.workspaceDir,
+    approvedDirs: [...local.approvedDirs],
+    allowedApps: [...local.allowedApps],
+    browserDomains: [...local.browserDomains],
+    allowedCommands: local.commands.map((c) => c.name),
+    allowNetworkInSandbox: local.allowNetworkInSandbox,
+    rea: local.rea.enabled,
+    terminal: local.terminal,
+  }, local);
+}
+
 /** "github.com" allows github.com and *.github.com. */
 export function domainMatches(host: string, rule: string): boolean {
   const h = host.toLowerCase().replace(/^\*\./, "");
