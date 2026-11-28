@@ -32,6 +32,10 @@ This creates `dist/JARVIS-Omega-InfinityFree-htdocs.zip` with `index.html`, `con
 | Dashboard ChatGPT | Shows *not configured* until an approved hosted-app OAuth client ID is configured |
 | Dashboard messages and screenshots | Require an online, updated agent and the PC's normal permission controls |
 
+### If the login screen says "Backend not configured"
+
+That screen is running an **outdated frontend bundle** or was uploaded without its `config.js`. It is not a password failure. Re-upload the latest ZIP's **contents**, including its `assets/` directory and root `config.js`, directly into `htdocs`; remove only previously generated stale `assets/index-*.js` and `assets/index-*.css` files if they were left behind. Refresh with Ctrl+Shift+R and verify that `https://YOUR-INFINITYFREE-DOMAIN/config.js` shows the configured Supabase URL. The current JavaScript build also embeds the public Supabase URL as a fallback if `config.js` is missing, while leaving localhost and existing Cloudflare hosts unchanged.
+
 ### Limitations
 
 InfinityFree is **not** a backend host for long-running device sockets, local AI processes, or streaming executables. Compiling the frontend does not authorize ChatGPT access: the Supabase Edge Function still needs an approved `OPENAI_OAUTH_CLIENT_ID` and a matching registered callback at `https://tparztygbjsvtirithal.supabase.co/functions/v1/jarvis-api/api/ai/connect/callback`.

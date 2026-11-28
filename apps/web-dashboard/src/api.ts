@@ -4,9 +4,13 @@ import type { Device, Task, TaskEvent, UserSettings, Workflow } from "../../../p
 const publicConfig = (window as typeof window & { JARVIS_CONFIG?: { apiBaseUrl?: string } }).JARVIS_CONFIG;
 const devHost = ["localhost", "127.0.0.1"].includes(location.hostname) && location.port !== "8787";
 const workerHost = location.hostname.endsWith(".workers.dev");
+// Fail-safe public endpoint for the owner's InfinityFree build. A missing,
+// blocked or stale config.js must not strand the login page in offline mode.
+// No secret or database credential is embedded in this URL.
+const DEFAULT_HOSTED_API_URL = "https://tparztygbjsvtirithal.supabase.co/functions/v1/jarvis-api";
 export const API_URL: string = publicConfig?.apiBaseUrl?.replace(/\/$/, "") ||
   (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ||
-  (devHost ? "http://localhost:8787" : workerHost ? location.origin : "");
+  (devHost ? "http://localhost:8787" : workerHost ? location.origin : DEFAULT_HOSTED_API_URL);
 
 const TOKEN_KEY = "jarvis.session";
 let token: string | null = null;
