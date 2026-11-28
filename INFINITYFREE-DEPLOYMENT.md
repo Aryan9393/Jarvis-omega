@@ -15,9 +15,9 @@ This creates `dist/JARVIS-Omega-InfinityFree-htdocs.zip` with `index.html`, `con
 
 ## Deploy
 
-1. In the InfinityFree control panel, create or identify your HTTPS website and note its **exact origin** (for example `https://example.infinityfreeapp.com`). Check its SSL certificate is active.
+1. Use the owner-provided InfinityFree website `https://jarvisomega.site.je/` with an active SSL certificate.
 2. Open that site's `htdocs` directory in the file manager or FTP. Upload the extracted ZIP contents **directly into `htdocs`**, not into a nested folder. Include the hidden `.htaccess` file.
-3. Share the exact InfinityFree HTTPS origin with the backend administrator. Configure the Supabase Edge Function secret `JARVIS_ALLOWED_ORIGINS` with that origin and `JARVIS_FRONTEND_ORIGIN` to the same URL. Until this is known, the API permits bearer-token requests from other origins; **ChatGPT OAuth requires exact-origin credentialed CORS.**
+3. Supabase now defaults to `https://jarvisomega.site.je` for both browser CORS and OAuth return navigation. It does not accept arbitrary browser origins. If the hostname changes, update the function's `JARVIS_ALLOWED_ORIGINS` and `JARVIS_FRONTEND_ORIGIN` environment secrets.
 4. Open the new frontend URL and use **Create account** with the separately issued first-owner invite; later registrations close automatically. Then test Devices and Tasks. Windows agents must use the Supabase Edge Function base URL, not InfinityFree. Previously stored Cloudflare D1 accounts/devices do not migrate automatically; follow `supabase/README.md` first.
 5. Test a hard refresh and a deep link (`/#/devices`), and check browser developer tools for CORS failures. The app uses hash routes, so refreshing does not require a server-side Node application.
 
@@ -28,7 +28,7 @@ This creates `dist/JARVIS-Omega-InfinityFree-htdocs.zip` with `index.html`, `con
 | `index.html` | Returns HTML, not raw text |
 | `/assets/*.js`, `/assets/*.css` | Load with correct JavaScript/CSS MIME types |
 | `GET <Supabase function>/api/health` | JSON with `ok: true` |
-| Dashboard login | No CORS error after `JARVIS_ALLOWED_ORIGINS` update |
+| Dashboard login | No CORS error from `https://jarvisomega.site.je` |
 | Dashboard ChatGPT | Shows *not configured* until an approved hosted-app OAuth client ID is configured |
 | Dashboard messages and screenshots | Require an online, updated agent and the PC's normal permission controls |
 

@@ -21,8 +21,8 @@ The account owner explicitly authorized using their existing Personal Supabase p
 3. Set these **Edge Function secrets** using the Supabase dashboard or approved CLI secret workflow (never commit them):
 
    - `JARVIS_MASTER_KEY` (optional): override the randomly generated per-project encryption key stored in the private `jarvis.app_secrets` table. Existing paired devices require the original source key to migrate their encrypted credentials; never copy/paste the key into chat. Losing or changing the key invalidates those encrypted credentials.
-   - `JARVIS_ALLOWED_ORIGINS`: exact InfinityFree HTTPS origin, comma-separated if also keeping a trusted local test origin. Until the domain is supplied, the Edge adapter permits bearer-token API calls from any origin; cookie-based OAuth requires an explicitly trusted origin. Configure this as soon as the site address is known.
-   - `JARVIS_FRONTEND_ORIGIN`: exact InfinityFree HTTPS origin for OAuth return navigation.
+   - `JARVIS_ALLOWED_ORIGINS` (optional override): the deployed adapter now defaults to the owner's exact InfinityFree origin `https://jarvisomega.site.je`. Configure a comma-separated override only if adding another trusted origin.
+   - `JARVIS_FRONTEND_ORIGIN` (optional override): defaults to `https://jarvisomega.site.je` for OAuth return navigation.
    - `JARVIS_ALLOW_REGISTRATION` (optional): by default, registration is enabled only until the very first owner account exists, requires the private randomly generated `signup_invite` code in `jarvis.app_secrets`, then closes automatically. Do not expose the invite code publicly. Explicitly setting `true` overrides this behavior, so use it cautiously.
    - `JARVIS_CRON_SECRET`: a newly generated unpredictable token for the optional scheduler trigger.
    - Optional approved hosted OAuth `OPENAI_OAUTH_CLIENT_ID` (`oaiapp_...`), and confidential `OPENAI_OAUTH_CLIENT_SECRET` if required. Register exactly `https://<project-ref>.supabase.co/functions/v1/jarvis-api/api/ai/connect/callback` before enabling.

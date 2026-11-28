@@ -10,6 +10,7 @@ declare const EdgeRuntime: EdgeRuntimeType | undefined;
 const DB_URL = Deno.env.get("SUPABASE_DB_URL") ?? "";
 const database = createDb(DB_URL);
 const mount = "/functions/v1/jarvis-api";
+const OWNER_FRONTEND_ORIGIN = "https://jarvisomega.site.je";
 
 Deno.serve(async (incoming: Request) => {
   const url = new URL(incoming.url);
@@ -52,10 +53,9 @@ Deno.serve(async (incoming: Request) => {
       status: 503, headers: { "content-type": "application/json" },
     });
   }
-  // While the frontend hostname is unknown, allow bearer-authenticated API
-  // calls from any origin. Credentials/cookies are only enabled for an explicit
-  // JARVIS_ALLOWED_ORIGINS hostname (required for hosted ChatGPT OAuth).
-  const allowed = Deno.env.get("JARVIS_ALLOWED_ORIGINS") ?? "*";
+  // Browser requests and OAuth cookies are scoped to the owner's verified
+  // InfinityFree origin. Environment overrides support a future hostname move.
+  const allowed = Deno.env.get("JARVIS_ALLOWED_ORIGINS") ?? OWNER_FRONTEND_ORIGIN;
   const env = {
     DB: database,
     MASTER_KEY: Deno.env.get("JARVIS_MASTER_KEY") ?? bootstrap.master_key,
@@ -63,7 +63,7 @@ Deno.serve(async (incoming: Request) => {
     ALLOW_REGISTRATION: Deno.env.get("JARVIS_ALLOW_REGISTRATION") ?? (Number(bootstrap.users) === 0 ? "true" : "false"),
     REGISTRATION_INVITE_CODE: Deno.env.get("JARVIS_REGISTRATION_INVITE_CODE") ?? bootstrap.signup_invite,
     LONG_POLL_MS: Deno.env.get("JARVIS_LONG_POLL_MS") ?? "20000",
-    FRONTEND_ORIGIN: Deno.env.get("JARVIS_FRONTEND_ORIGIN"),
+    FRONTEND_ORIGIN: Deno.env.get("JARVIS_FRONTEND_ORIGIN") ?? OWNER_FRONTEND_ORIGIN,
     CRON_SECRET: Deno.env.get("JARVIS_CRON_SECRET"),
     OPENAI_OAUTH_CLIENT_ID: Deno.env.get("OPENAI_OAUTH_CLIENT_ID"),
     OPENAI_OAUTH_CLIENT_SECRET: Deno.env.get("OPENAI_OAUTH_CLIENT_SECRET"),
