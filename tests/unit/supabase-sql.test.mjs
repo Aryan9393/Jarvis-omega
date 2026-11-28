@@ -17,3 +17,17 @@ test("repeated numbered bind parameters remain shared across SQL clauses", () =>
   assert.equal(toPostgresQuery("SELECT * FROM tasks t JOIN devices d ON d.id = t.device_id WHERE t.user_id = ?"),
     "SELECT * FROM jarvis.tasks t JOIN jarvis.devices d ON d.id = t.device_id WHERE t.user_id = $1");
 });
+
+test("Postgres UPSERT qualifies existing rate-limit row fields", () => {
+  const sql = `INSERT INTO rate_limits (key, window_start, count) VALUES (?1, ?2, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       count = CASE WHEN window_start < ?3 THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN window_start < ?3 THEN ?2 ELSE window_start END
+     RETURNING count, window_start`;
+  const result = toPostgresQuery(sql);
+  assert.match(result, /INSERT INTO jarvis\.rate_limits/);
+  assert.match(result, /WHEN rate_limits\.window_start < \$3/);
+  assert.match(result, /ELSE rate_limits\.count \+ 1/);
+  assert.match(result, /ELSE rate_limits\.window_start END/);
+  assert.match(result, /VALUES \(\$1, \$2, 1\)/);
+});
