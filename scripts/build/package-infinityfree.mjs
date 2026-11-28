@@ -5,7 +5,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const api = process.env.JARVIS_PUBLIC_API_URL ?? "";
+// Default to the owner's verified Supabase deployment; explicit env override
+// keeps test and future migrations possible without editing source files.
+const api = process.env.JARVIS_PUBLIC_API_URL ?? "https://tparztygbjsvtirithal.supabase.co/functions/v1/jarvis-api";
 if (api) {
   const url = new URL(api);
   if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.search || url.hash) {

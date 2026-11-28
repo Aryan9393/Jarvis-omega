@@ -5,6 +5,20 @@ CREATE SCHEMA IF NOT EXISTS jarvis;
 REVOKE ALL ON SCHEMA jarvis FROM PUBLIC, anon, authenticated;
 SET search_path = jarvis, public;
 
+-- Project-local encryption key and first-owner invite. These values are generated
+-- by Postgres, never committed to Git or returned by a public API. The Edge
+-- Function reads them over its privileged server-side database connection.
+CREATE TABLE IF NOT EXISTS app_secrets (
+  secret_name TEXT PRIMARY KEY,
+  secret_value TEXT NOT NULL
+);
+INSERT INTO app_secrets(secret_name, secret_value)
+VALUES ('master_key', encode(extensions.gen_random_bytes(32), 'base64'))
+ON CONFLICT (secret_name) DO NOTHING;
+INSERT INTO app_secrets(secret_name, secret_value)
+VALUES ('signup_invite', encode(extensions.gen_random_bytes(18), 'hex'))
+ON CONFLICT (secret_name) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL, password_iter INTEGER NOT NULL, created_at BIGINT NOT NULL,

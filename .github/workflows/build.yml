@@ -11,9 +11,9 @@ permissions:
   contents: write
 
 env:
-  # Set the repository variable after the dedicated Supabase JARVIS project is deployed.
-  # Never silently point a new installer at the old Cloudflare backend.
-  API_URL: ${{ vars.JARVIS_API_URL }}
+  # User-approved Personal Supabase project. The repository variable can
+  # override this public address for a future migration or test deployment.
+  API_URL: ${{ vars.JARVIS_API_URL || 'https://tparztygbjsvtirithal.supabase.co/functions/v1/jarvis-api' }}
   NODE_VERSION: "22"
 
 jobs:
