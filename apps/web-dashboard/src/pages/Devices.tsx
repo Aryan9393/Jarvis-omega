@@ -8,7 +8,7 @@ import { ago, gb, usePoll } from "../components/ui";
 const lines = (a: string[]) => a.join("\n");
 const parse = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
-function DeviceControl({ device }: { device: Device }) {
+export function DeviceControl({ device }: { device: Device }) {
   const online = device.online;
   const caps = device.capabilities;
   const [busy, setBusy] = useState(false);

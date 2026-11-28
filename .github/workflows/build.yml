@@ -39,7 +39,7 @@ jobs:
       - run: node scripts/build/build-agent.mjs
       - run: node tests/e2e/agent-e2e.mjs
       - if: failure()
-        run: tail -100 /tmp/wrangler.log
+        run: if test -f /tmp/wrangler.log; then tail -100 /tmp/wrangler.log; else echo "No control-plane log was created before the failure"; fi
 
   dashboard:
     name: Dashboard → `dashboard` branch (served by the Worker)
