@@ -1,0 +1,4 @@
+# The function verifies JARVIS account bearer tokens and signed device requests itself.
+# Supabase's JWT gateway cannot accept these legacy opaque JARVIS sessions.
+[functions.jarvis-api]
+verify_jwt = false

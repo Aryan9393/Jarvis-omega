@@ -37,7 +37,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .bg-command {
   background:
     linear-gradient(180deg, rgba(4, 6, 11, 0.55) 0%, rgba(4, 6, 11, 0.35) 40%, rgba(4, 6, 11, 0.85) 100%),
-    url("/backgrounds/command.png") center / cover no-repeat,
+    url("/backgrounds/command.svg") center / cover no-repeat,
     radial-gradient(1200px 500px at 50% 105%, rgba(0, 229, 255, 0.18), transparent 70%),
     radial-gradient(900px 600px at 85% -10%, rgba(42, 123, 255, 0.14), transparent 70%),
     var(--bg);
@@ -45,7 +45,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .bg-login {
   background:
     linear-gradient(90deg, rgba(4, 6, 11, 0.92) 0%, rgba(4, 6, 11, 0.6) 38%, rgba(4, 6, 11, 0.05) 70%),
-    url("/backgrounds/login.png") right center / cover no-repeat,
+    url("/backgrounds/login.svg") right center / cover no-repeat,
     radial-gradient(700px 700px at 78% 50%, rgba(0, 229, 255, 0.22), transparent 65%),
     var(--bg);
 }
@@ -109,6 +109,15 @@ button, input, textarea, select { font: inherit; color: inherit; }
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 .content { padding: 26px 28px 40px; display: flex; flex-direction: column; gap: 20px; }
+
+/* Keyboard command palette: every destination is a real dashboard route. */
+.command-shade { position: fixed; inset: 0; z-index: 100; display: flex; justify-content: center; align-items: flex-start; padding: min(16vh, 160px) 18px 20px; background: rgba(1, 6, 13, .72); backdrop-filter: blur(10px); }
+.command-palette { width: min(610px, 100%); max-height: 70vh; overflow: auto; border: 1px solid var(--line-strong); border-radius: 18px; padding: 22px; background: #081425; box-shadow: 0 25px 90px rgba(0, 0, 0, .8), 0 0 45px rgba(0, 229, 255, .08); }
+.command-palette .input { width: 100%; }
+.command-results { padding-top: 10px; display: grid; gap: 3px; }
+.command-results button { width: 100%; display: flex; align-items: center; gap: 14px; padding: 10px 14px; text-align: left; background: transparent; border: 1px solid transparent; border-radius: 9px; cursor: pointer; color: var(--text); }
+.command-results button:hover, .command-results button:focus-visible { border-color: var(--line); background: rgba(0, 229, 255, .08); }
+.command-results svg { width: 20px; height: 20px; color: var(--cyan); }
 
 /* ---------- panels ---------- */
 .panel {

@@ -4,7 +4,7 @@
 ; Build: iscc /DAppVersion=1.1.0 cleaner.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.3.1"
+  #define AppVersion "1.4.0"
 #endif
 
 [Setup]
@@ -23,11 +23,23 @@ UninstallDisplayName=J.A.R.V.I.S. OMEGA Cleaner
 
 [Messages]
 WelcomeLabel1=Remove J.A.R.V.I.S. OMEGA
-WelcomeLabel2=This will stop the JARVIS agent on this computer, remove its automatic-startup task, and delete the app and all of its local data (memory, credential vault, logs and browser profile).%n%nThis does not touch your account or your other computers. Click Next to remove it.
+WelcomeLabel2=This will stop and remove the JARVIS agent and Master desktop on this computer, including their automatic-startup and command-line registrations. You can choose whether to retain local user data on the next page.%n%nThis does not touch your cloud account or your other computers.
 FinishedHeadingLabel=J.A.R.V.I.S. removed
 FinishedLabel=The agent has been stopped and removed from this computer.
 
 [Code]
+var KeepData: TInputOptionWizardPage;
+
+procedure InitializeWizard();
+begin
+  KeepData := CreateInputOptionPage(wpWelcome, 'Data retention',
+    'Choose what remains on this Windows account',
+    'The cleaner will remove the JARVIS agent and Master desktop, startup entries, and CLI PATH. ' +
+    'Check the option below if you want to preserve local memory, the credential vault and login sessions.', False, False);
+  KeepData.Add('Keep JARVIS local user data (memory, credentials, logs, sessions)');
+  KeepData.Values[0] := False;
+end;
+
 procedure RunHidden(const Exe, Params: String);
 var Code: Integer;
 begin
@@ -35,10 +47,11 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var App: String;
+var App, Master: String;
 begin
   if CurStep <> ssInstall then exit;
   App := ExpandConstant('{localappdata}\Programs\JARVIS');
+  Master := ExpandConstant('{localappdata}\Programs\JARVIS-Master');
   WizardForm.StatusLabel.Caption := 'Stopping the agent…';
   if FileExists(App + '\runtime\node.exe') then
     RunHidden(App + '\runtime\node.exe', '"' + App + '\app\agent.cjs" stop');
@@ -46,7 +59,12 @@ begin
   WizardForm.StatusLabel.Caption := 'Removing automatic startup…';
   RunHidden(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "JARVIS OMEGA\Agent" /F');
   WizardForm.StatusLabel.Caption := 'Deleting data…';
-  DelTree(ExpandConstant('{userappdata}\JARVIS'), True, True, True);
+  if not KeepData.Values[0] then
+    DelTree(ExpandConstant('{userappdata}\JARVIS'), True, True, True);
+  if FileExists(Master + '\set-path.ps1') then
+    RunHidden(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -File "' + Master + '\set-path.ps1" -Action Remove -Bin "' + Master + '\bin"');
+  DelTree(Master, True, True, True);
   DelTree(App, True, True, True);
   RemoveDir(ExpandConstant('{userprograms}\J.A.R.V.I.S.'));
 end;

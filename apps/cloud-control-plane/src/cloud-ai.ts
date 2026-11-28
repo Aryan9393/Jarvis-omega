@@ -24,15 +24,18 @@ type Connection = {
 
 const configured = (env: Env) => !!env.OPENAI_OAUTH_CLIENT_ID?.startsWith("oaiapp_");
 const scopesPermitAI = (s: string) => s.split(/\s+/).includes("chatgpt.tokens.use.direct") && s.split(/\s+/).includes("resource.invoke");
-const cookie = (value: string, age: number) => `${COOKIE_NAME}=${value}; Path=${CALLBACK_PATH}; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`;
+const cookie = (value: string, age: number, path = CALLBACK_PATH, crossSite = false) =>
+  `${COOKIE_NAME}=${value}; Path=${path}; HttpOnly; Secure; SameSite=${crossSite ? "None" : "Lax"}; Max-Age=${age}`;
 const readCookie = (req: Request) => (req.headers.get("cookie") ?? "").split(";").map((s) => s.trim())
   .find((s) => s.startsWith(COOKIE_NAME + "="))?.slice(COOKIE_NAME.length + 1) ?? "";
 
-function settingsRedirect(req: Request, outcome: "connected" | "error" | "denied") {
+function settingsRedirect(req: Request, env: Env, outcome: "connected" | "error" | "denied") {
   const u = new URL(req.url);
+  const target = env.FRONTEND_ORIGIN?.replace(/\/$/, "") || u.origin;
+  const callbackPath = env.OPENAI_OAUTH_REDIRECT_URI ? new URL(env.OPENAI_OAUTH_REDIRECT_URI).pathname : `${req.headers.get("x-jarvis-api-prefix") ?? ""}${CALLBACK_PATH}`;
   return new Response(null, { status: 302, headers: {
-    location: `${u.origin}/#/settings?chatgpt=${outcome}`,
-    "set-cookie": cookie("", 0), "cache-control": "no-store", "referrer-policy": "no-referrer",
+    location: `${target}/#/settings?chatgpt=${outcome}`,
+    "set-cookie": cookie("", 0, callbackPath, callbackPath !== CALLBACK_PATH), "cache-control": "no-store", "referrer-policy": "no-referrer",
   } });
 }
 
@@ -52,7 +55,7 @@ export async function beginChatgptConnect(req: Request, env: Env, user: AuthedUs
   if (!configured(env)) throw new HttpError(503, "The approved Sign in with ChatGPT client ID is not configured on this Worker.", "oauth_not_configured");
   await rateLimit(env, `ai-connect:${user.id}`, 10, 3600);
   const origin = new URL(req.url).origin;
-  const callback = env.OPENAI_OAUTH_REDIRECT_URI ?? `${origin}${CALLBACK_PATH}`;
+  const callback = env.OPENAI_OAUTH_REDIRECT_URI ?? `${origin}${req.headers.get("x-jarvis-api-prefix") ?? ""}${CALLBACK_PATH}`;
   if (new URL(callback).origin !== origin || !callback.endsWith(CALLBACK_PATH))
     throw new HttpError(500, "OAuth callback must be the registered URL on this Worker origin");
 
@@ -69,7 +72,8 @@ export async function beginChatgptConnect(req: Request, env: Env, user: AuthedUs
     resource: RESOURCE, state, nonce, code_challenge_method: "S256", code_challenge: challenge,
   })) url.searchParams.set(k, v);
   return new Response(JSON.stringify({ url: url.href }), { headers: {
-    "content-type": "application/json", "cache-control": "no-store", "set-cookie": cookie(state, 600),
+    "content-type": "application/json", "cache-control": "no-store",
+    "set-cookie": cookie(state, 600, new URL(callback).pathname, new URL(callback).pathname !== CALLBACK_PATH),
   } });
 }
 
@@ -120,18 +124,19 @@ export async function chatgptCallback(req: Request, env: Env): Promise<Response>
   const url = new URL(req.url);
   const state = url.searchParams.get("state") ?? "";
   const saved = readCookie(req);
-  if (!state || !saved || !timingSafeEqual(state, saved)) return settingsRedirect(req, "error");
+  if (!state || !saved || !timingSafeEqual(state, saved)) return settingsRedirect(req, env, "error");
   const stateHash = await sha256Hex(state);
   const transaction = await env.DB.prepare("SELECT * FROM ai_oauth_transactions WHERE state_hash = ?").bind(stateHash).first<any>();
   // Consume before network I/O so a callback code cannot be replayed.
   if (transaction) await env.DB.prepare("DELETE FROM ai_oauth_transactions WHERE state_hash = ?").bind(stateHash).run();
-  if (!transaction || transaction.expires_at < now() || transaction.redirect_uri !== `${url.origin}${CALLBACK_PATH}`) return settingsRedirect(req, "error");
+  const expectedCallback = env.OPENAI_OAUTH_REDIRECT_URI ?? `${url.origin}${req.headers.get("x-jarvis-api-prefix") ?? ""}${CALLBACK_PATH}`;
+  if (!transaction || transaction.expires_at < now() || transaction.redirect_uri !== expectedCallback) return settingsRedirect(req, env, "error");
   const session = await env.DB.prepare("SELECT 1 FROM sessions WHERE id = ? AND user_id = ? AND expires_at > ?")
     .bind(transaction.session_id, transaction.user_id, now()).first();
-  if (!session) return settingsRedirect(req, "error");
-  if (url.searchParams.has("error")) return settingsRedirect(req, "denied");
+  if (!session) return settingsRedirect(req, env, "error");
+  if (url.searchParams.has("error")) return settingsRedirect(req, env, "denied");
   const code = url.searchParams.get("code");
-  if (!code || !configured(env)) return settingsRedirect(req, "error");
+  if (!code || !configured(env)) return settingsRedirect(req, env, "error");
   try {
     const result = await exchangeToken(env, {
       grant_type: "authorization_code", client_id: env.OPENAI_OAUTH_CLIENT_ID!, code,
@@ -150,10 +155,10 @@ export async function chatgptCallback(req: Request, env: Env): Promise<Response>
         result.refresh_token ? await encryptSecret(env, result.refresh_token) : null,
         scope, now() + result.expires_in * 1000, now()).run();
     await audit(env, transaction.user_id, "user", "ai.chatgpt_connected", { scopesGranted: scope.split(/\s+/) });
-    return settingsRedirect(req, "connected");
+    return settingsRedirect(req, env, "connected");
   } catch (e) {
     console.error("OpenAI callback rejected", e instanceof Error ? e.message : "unknown error");
-    return settingsRedirect(req, "error");
+    return settingsRedirect(req, env, "error");
   }
 }
 

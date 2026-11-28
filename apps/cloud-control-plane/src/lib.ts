@@ -9,6 +9,8 @@ export interface Env {
   LATEST_AGENT_SHA256?: string;
   LONG_POLL_MS?: string;
   DASHBOARD_ORIGIN?: string; // e.g. https://<user>.github.io/jarvis-omega — proxied at this Worker's origin
+  FRONTEND_ORIGIN?: string; // e.g. InfinityFree HTTPS origin, for cross-origin hosted OAuth return
+  CRON_SECRET?: string; // optional scheduled trigger secret; the endpoint is unavailable unless configured
   PBKDF2_ITER?: string; // password hashing iterations; tune to fit the free-tier CPU budget
   OPENAI_OAUTH_CLIENT_ID?: string; // OpenAI-approved hosted-app OAuth client ID (public identifier)
   OPENAI_OAUTH_CLIENT_SECRET?: string; // only if the approved client uses confidential authentication

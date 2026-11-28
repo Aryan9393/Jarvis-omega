@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="a"><stop stop-color="#0e789f" stop-opacity=".57"/><stop offset=".32" stop-color="#094366" stop-opacity=".29"/><stop offset="1" stop-color="#01050e" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b"><stop stop-color="#a2fdff" stop-opacity=".72"/><stop offset=".18" stop-color="#1bccea" stop-opacity=".2"/><stop offset="1" stop-color="#092140" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="#03070f"/>
+  <ellipse cx="1400" cy="535" rx="720" ry="710" fill="url(#a)"/>
+  <ellipse cx="1390" cy="530" rx="320" ry="320" fill="url(#b)"/>
+  <g fill="none" stroke="#44d9ec" stroke-opacity=".26">
+    <circle cx="1390" cy="530" r="230" stroke-width="3"/>
+    <circle cx="1390" cy="530" r="280" stroke-width="1" stroke-dasharray="8 20"/>
+    <circle cx="1390" cy="530" r="355" stroke-width="1"/>
+    <circle cx="1390" cy="530" r="425" stroke-width="1" stroke-dasharray="3 17"/>
+    <circle cx="1390" cy="530" r="487" stroke-width=".5"/>
+    <path d="M900 525h170M1590 330l110-90M1580 720l160 115M1000 280l120 100M1090 805l-105 95"/>
+  </g>
+  <g fill="#4af5ff"><circle cx="1390" cy="530" r="11" opacity=".78"/><circle cx="1700" cy="240" r="3" opacity=".55"/><circle cx="1740" cy="835" r="3" opacity=".55"/></g>
+</svg>

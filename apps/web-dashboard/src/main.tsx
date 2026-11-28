@@ -8,6 +8,8 @@ import { Login } from "./pages/Login";
 import { Logs, Memory, Settings, Workflows } from "./pages/Other";
 import { Tasks } from "./pages/Tasks";
 import { CloudAI } from "./pages/CloudAI";
+import { DeviceWorkspace } from "./pages/Workspace";
+import { DeveloperLab } from "./pages/DeveloperLab";
 import "./styles.css";
 
 /** Every route is gated: without a valid username/password session only the sign-in screen renders. */
@@ -22,6 +24,10 @@ function Gate() {
       <Route path="/devices" element={<Devices />} />
       <Route path="/tasks" element={<Tasks />} />
       <Route path="/ai" element={<CloudAI />} />
+      <Route path="/remote" element={<DeviceWorkspace focus="screen" />} />
+      <Route path="/files" element={<DeviceWorkspace focus="files" />} />
+      <Route path="/forge" element={<DeveloperLab mode="forge" />} />
+      <Route path="/rea" element={<DeveloperLab mode="rea" />} />
       <Route path="/workflows" element={<Workflows />} />
       <Route path="/memory" element={<Memory />} />
       <Route path="/logs" element={<Logs />} />

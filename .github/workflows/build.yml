@@ -11,7 +11,9 @@ permissions:
   contents: write
 
 env:
-  API_URL: https://jarvis-omega-control.jarvis-omega-2c17ab.workers.dev
+  # Set the repository variable after the dedicated Supabase JARVIS project is deployed.
+  # Never silently point a new installer at the old Cloudflare backend.
+  API_URL: ${{ vars.JARVIS_API_URL }}
   NODE_VERSION: "22"
 
 jobs:
@@ -93,6 +95,7 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: npm }
       - run: npm ci
       - run: node scripts/build/build-agent.mjs
+      - run: node scripts/build/build-master.mjs
       - name: Stage self-contained runtime (no Node/Python install needed on user PCs)
         shell: pwsh
         run: |
@@ -101,6 +104,9 @@ jobs:
           Copy-Item (Get-Command node).Source "$stage/runtime/node.exe"
           node scripts/build/make-gui-launcher.mjs "$stage/runtime/node.exe" "$stage/runtime/jarvisw.exe"
           Copy-Item -Recurse dist/app "$stage/app"
+          New-Item -ItemType Directory -Force "$stage/bin" | Out-Null
+          Copy-Item dist/master/master.cjs "$stage/app/master.cjs"
+          Copy-Item dist/master/jarvis.cmd "$stage/bin/jarvis.cmd"
           Push-Location "$stage/app"
           npm install --omit=dev --no-audit --no-fund
           Pop-Location
@@ -108,6 +114,14 @@ jobs:
           if (-not $codex) { throw "codex.exe missing from runtime" }
           Write-Host "Codex: $($codex.FullName)"
           & "$stage/runtime/node.exe" "$stage/app/agent.cjs" version
+      - name: Compile native JARVIS Master Desktop
+        shell: pwsh
+        run: |
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { throw "Windows .NET Framework C# compiler missing" }
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll /out:dist/win/bin/JARVIS-Desktop.exe /win32icon:dist/win/app/assets/jarvis.ico apps/master-desktop/JARVIS-Desktop.cs
+          if ($LASTEXITCODE -ne 0) { throw "Native master desktop failed to compile" }
+          Get-Item dist/win/bin/JARVIS-Desktop.exe | Format-List Name,Length
       - name: Install Inno Setup if needed
         shell: pwsh
         run: |
@@ -117,12 +131,14 @@ jobs:
         run: |
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          $ver = if ($env:GITHUB_REF -like "refs/tags/v*") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "1.3.1" }
+          $ver = if ($env:GITHUB_REF -like "refs/tags/v*") { $env:GITHUB_REF_NAME.TrimStart("v") } else { "1.4.0" }
           & $iscc "/DAppVersion=$ver" "/DDefaultApiUrl=$env:API_URL" "/DStage=..\..\dist\win" apps/windows-installer/jarvis.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          & $iscc "/DAppVersion=$ver" "/DStage=..\..\dist\win" apps/windows-installer/master.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC (master) failed" }
           & $iscc "/DAppVersion=$ver" apps/windows-installer/cleaner.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC (cleaner) failed" }
-          Get-Item dist/JARVIS-Setup.exe, dist/JARVIS-Uninstall.exe | Format-List Name, Length
+          Get-Item dist/JARVIS-Setup.exe, dist/Jarvis-Master-Setup.exe, dist/JARVIS-Uninstall.exe | Format-List Name, Length
       - name: Smoke test — silent install, startup task, agent running, uninstall cleanup
         shell: pwsh
         run: |
@@ -144,6 +160,19 @@ jobs:
           schtasks /Query /TN "JARVIS OMEGA\Agent" 2>$null
           if ($LASTEXITCODE -eq 0) { throw "startup task left behind after uninstall" }
           if (Test-Path "$app\app\agent.cjs") { throw "files left behind after uninstall" }
+          $m = Start-Process dist/Jarvis-Master-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -PassThru
+          if (-not $m.WaitForExit(180000)) { throw "master installer timed out" }
+          $master = "$env:LOCALAPPDATA\Programs\JARVIS-Master"
+          if (-not (Test-Path "$master\bin\JARVIS-Desktop.exe")) { throw "native Master desktop was not installed" }
+          & "$master\bin\jarvis.cmd" help
+          if ($LASTEXITCODE -ne 0) { throw "jarvis CLI did not start" }
+          $pathValue = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (-not $pathValue.Contains("$master\bin")) { throw "Master installer did not register jarvis in the user PATH" }
+          $mu = Start-Process "$master\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -PassThru
+          if (-not $mu.WaitForExit(180000)) { throw "master uninstaller timed out" }
+          Start-Sleep -Seconds 8
+          if (Test-Path "$master\bin\JARVIS-Desktop.exe") { throw "Master desktop not removed" }
+          if ([Environment]::GetEnvironmentVariable("Path", "User").Contains("$master\bin")) { throw "Master PATH entry remains after uninstall" }
           Write-Host "Install → startup task → agent running → uninstall cleanup: OK"
           exit 0   # the last schtasks query is expected to fail; don't let its exit code fail the step
       - uses: actions/upload-artifact@v4
@@ -151,22 +180,28 @@ jobs:
           name: JARVIS-installers
           path: |
             dist/JARVIS-Setup.exe
+            dist/Jarvis-Master-Setup.exe
+            dist/win/bin/JARVIS-Desktop.exe
             dist/JARVIS-Uninstall.exe
       - name: Publish release (download link for users)
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.1' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
           target_commitish: ${{ github.sha }}
-          name: J.A.R.V.I.S. OMEGA ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.3.1' }}
+          name: J.A.R.V.I.S. OMEGA ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
           make_latest: true
           files: |
             dist/JARVIS-Setup.exe
+            dist/Jarvis-Master-Setup.exe
+            dist/win/bin/JARVIS-Desktop.exe
             dist/JARVIS-Uninstall.exe
           body: |
-            **Two files below:**
-            - `JARVIS-Setup.exe` — the app (no admin rights needed). Create an account at ${{ env.API_URL }}, then Devices → Generate pairing code, and enter it in the installer.
-            - `JARVIS-Uninstall.exe` — standalone cleaner; stops the agent, removes startup, deletes app + all local data.
+            **Windows files below:**
+            - `JARVIS-Setup.exe` — the device agent (no admin rights needed). Enter the verified Supabase API base URL and a pairing code during setup. A prefilled URL is available only when the `JARVIS_API_URL` repository variable is configured.
+            - `Jarvis-Master-Setup.exe` — installs the native desktop and `jarvis` CLI command. Configure its API with `jarvis config https://PROJECT.supabase.co/functions/v1/jarvis-api` after migrating the backend.
+            - `JARVIS-Desktop.exe` — the native desktop binary; requires the Master install runtime and support files.
+            - `JARVIS-Uninstall.exe` — standalone cleaner; removes the agent and Master, unregisters startup and PATH, and offers to retain user data.
 
-            New in 1.3.0: reliable two-part “Hey Jarvis” wake commands, local Windows voice toggle, redesigned command dock, and hosted cloud-AI/ChatGPT OAuth integration (requires approved client configuration). Includes previous Claude/Codex, file transfer, screen consent and MIME fixes.
+            New in 1.4.0: independent native Master desktop, real command-line client, Supabase backend migration source, and InfinityFree frontend packaging. Hosted ChatGPT OAuth still requires a real approved client and a successful Supabase deployment; no provider is simulated.
             Windows SmartScreen may warn (not code-signed yet): "More info → Run anyway".

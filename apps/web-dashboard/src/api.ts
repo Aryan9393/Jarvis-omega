@@ -1,8 +1,12 @@
 import type { Device, Task, TaskEvent, UserSettings, Workflow } from "../../../packages/shared-types/src/index";
 
-// Same origin when the dashboard is served by the Worker; VITE_API_URL when hosted elsewhere (e.g. InfinityFree).
+// On InfinityFree, config.js points to the separately deployed Supabase Edge Function.
+const publicConfig = (window as typeof window & { JARVIS_CONFIG?: { apiBaseUrl?: string } }).JARVIS_CONFIG;
 const devHost = ["localhost", "127.0.0.1"].includes(location.hostname) && location.port !== "8787";
-export const API_URL: string = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") || (devHost ? "http://localhost:8787" : location.origin);
+const workerHost = location.hostname.endsWith(".workers.dev");
+export const API_URL: string = publicConfig?.apiBaseUrl?.replace(/\/$/, "") ||
+  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ||
+  (devHost ? "http://localhost:8787" : workerHost ? location.origin : "");
 
 const TOKEN_KEY = "jarvis.session";
 let token: string | null = null;
@@ -25,7 +29,9 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; signal?: AbortSignal; credentials?: RequestCredentials } = {}): Promise<T> {
+  if (!API_URL) throw new ApiError(0,
+    "The JARVIS backend URL is not configured. Set window.JARVIS_CONFIG.apiBaseUrl in /config.js to your Supabase Edge Function URL.", "backend_not_configured");
   let res: Response;
   try {
     res = await fetch(API_URL + path, {
@@ -33,6 +39,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
       headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
       signal: opts.signal,
+      credentials: opts.credentials ?? "same-origin",
     });
   } catch {
     throw new ApiError(0, "Cannot reach the JARVIS control plane", "offline");
@@ -77,7 +84,7 @@ export const Api = {
   runWorkflow: (id: string) => api(`/api/workflows/${id}/run`, { method: "POST" }),
   audit: () => api<{ logs: AuditLog[] }>("/api/audit?limit=200"),
   aiStatus: () => api<{ configured: boolean; connected: boolean; enabled: boolean; clientId: string | null; connectedAt: number | null }>("/api/ai/status"),
-  aiConnectStart: () => api<{ url: string }>("/api/ai/connect/start", { method: "POST" }),
+  aiConnectStart: () => api<{ url: string }>("/api/ai/connect/start", { method: "POST", credentials: "include" }),
   aiDisconnect: () => api<{ ok: boolean }>("/api/ai/disconnect", { method: "POST" }),
   aiModels: () => api<{ models: { id: string; name: string }[] }>("/api/ai/models"),
   aiChat: (message: { prompt: string; model: string; history: { role: string; content: string }[]; allowSensitive: boolean }) =>

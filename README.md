@@ -1,5 +1,7 @@
 # J.A.R.V.I.S. OMEGA
 
+> **v1.4 migration in progress (2026-11-28):** The target architecture is now **Supabase Edge Functions + private PostgreSQL** for backend operations, **InfinityFree** for the static frontend, and standalone Windows Agent / Master installers. The old Cloudflare Worker is still serving the previous system while Supabase cutover is unverified. This repository includes the new backend port, native Master desktop source, working central CLI, and an InfinityFree `htdocs` packager. **Do not assume existing D1 accounts or devices automatically appear in Supabase.** See [Supabase backend](supabase/README.md) and [InfinityFree deployment](INFINITYFREE-DEPLOYMENT.md).
+
 A personal AI system that operates your real Windows computers. You give it orders by voice or text from a 3D
 command center in the browser. It plans with **OpenAI Codex** (signed in with your ChatGPT account), drives a real
 browser with **Playwright**, opens apps, works with files in folders you approve, and reports back.

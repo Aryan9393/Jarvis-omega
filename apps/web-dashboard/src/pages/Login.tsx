@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Api } from "../api";
+import { Api, API_URL } from "../api";
 import { useAuth } from "../auth";
 
 function strength(pw: string) {
@@ -95,7 +95,8 @@ export function Login() {
           </div>
           <div className="login-foot">
             <span className={`dot ${online ? "ok" : online === false ? "bad" : ""}`} style={{ display: "inline-block", marginRight: 8 }} />
-            {online === null ? "Contacting control plane…" : online ? "Control plane online · encrypted connection" : "Control plane unreachable"}
+            {!API_URL ? "Backend not configured · set the Supabase Edge Function URL in config.js" :
+              online === null ? "Contacting control plane…" : online ? "Control plane online · encrypted connection" : "Control plane unreachable"}
             <br />Every account has its own devices, tasks and memory. Nothing is visible without signing in.
           </div>
         </div>

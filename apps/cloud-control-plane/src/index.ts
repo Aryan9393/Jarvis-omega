@@ -2,7 +2,7 @@ import { DEFAULT_PERMISSIONS, isTerminal } from "../../../packages/shared-types/
 import { agentCommand, createPairingCode, pairDevice, sync, taskUpdate, unpairSelf } from "./agent";
 import { changePassword, login, logout, register, requireUser, updateSettings, type AuthedUser } from "./auth";
 import { cronMatches, isValidTimeZone, parseCron, zonedParts } from "./cron";
-import { audit, clientIp, HttpError, json, now, randomId, readJson, safeParse, type Env } from "./lib";
+import { audit, clientIp, HttpError, json, now, randomId, readJson, safeParse, timingSafeEqual, type Env } from "./lib";
 import { addEvent, cancelTask, createTask, listDevices, refreshGroup, rowToTask, sanitizePermissions } from "./store";
 import { aiModels, aiStatus, beginChatgptConnect, chatgptCallback, cloudChat, disconnectChatgpt } from "./cloud-ai";
 import { ASSETS } from "./static";
@@ -79,6 +79,7 @@ function corsHeaders(req: Request, env: Env): Record<string, string> {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers": "authorization, content-type",
+    ...(allowed.includes(origin) ? { "access-control-allow-credentials": "true" } : {}),
     "access-control-max-age": "86400",
     vary: "Origin",
   };
@@ -364,6 +365,15 @@ async function runScheduler(env: Env, at: Date) {
     ]);
   }
 }
+
+// External schedulers (e.g. Supabase Cron/pg_net) invoke this with a dedicated secret.
+// It is independent of Cloudflare's native scheduled() handler and cannot be used by dashboard sessions.
+route("POST", "/api/internal/cron", async (req, env) => {
+  const supplied = req.headers.get("x-jarvis-cron-secret") ?? "";
+  if (!env.CRON_SECRET || !timingSafeEqual(supplied, env.CRON_SECRET)) throw new HttpError(403, "Cron trigger is not authorized");
+  await runScheduler(env, new Date());
+  return { ok: true };
+});
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

@@ -6,3 +6,4 @@ dist/
 /build/
 /out/
 apps/cloud-control-plane/src/static.ts
+supabase/functions/jarvis-api/app.js
