@@ -16,6 +16,7 @@ const NAV = [
   { to: "/tasks", label: "Activity & Tasks", icon: Icon.tasks },
   { to: "/memory", label: "Memory", icon: Icon.memory },
   { to: "/logs", label: "Security Log", icon: Icon.logs },
+  { to: "/diagnostics", label: "Diagnostics", icon: Icon.logs },
   { to: "/settings", label: "Settings", icon: Icon.settings },
 ];
 

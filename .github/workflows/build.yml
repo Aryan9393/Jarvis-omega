@@ -119,7 +119,12 @@ jobs:
         run: |
           $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
           if (-not (Test-Path $csc)) { throw "Windows .NET Framework C# compiler missing" }
-          & $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll /out:dist/win/bin/JARVIS-Desktop.exe /win32icon:dist/win/app/assets/jarvis.ico apps/master-desktop/JARVIS-Desktop.cs
+          # The Framework csc.exe option parser is sensitive to Unix-style slashes in
+          # positional Windows paths, even though PowerShell accepts them elsewhere.
+          $source = (Resolve-Path 'apps\master-desktop\JARVIS-Desktop.cs').Path
+          $icon = (Resolve-Path 'dist\win\app\assets\jarvis.ico').Path
+          $output = [System.IO.Path]::GetFullPath('dist\win\bin\JARVIS-Desktop.exe')
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Core.dll "/out:$output" "/win32icon:$icon" "$source"
           if ($LASTEXITCODE -ne 0) { throw "Native master desktop failed to compile" }
           Get-Item dist/win/bin/JARVIS-Desktop.exe | Format-List Name,Length
       - name: Install Inno Setup if needed

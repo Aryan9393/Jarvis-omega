@@ -8,6 +8,7 @@
 - Real Master CLI using central API authentication and Windows DPAPI for the local session, with `config`, `login`, `doctor`, `devices`, `chat`, `message`, `task`, and optional `rea` command.
 - Native Windows Master desktop source (WinForms, C#), a second Inno Setup installer, and cleaner updates to remove both apps with optional data retention.
 - UI navigation for Cloud AI, Files, Remote Desktop, JARVIS FORGE, REA developer tools and Ctrl+K command palette. Device and task actions use real API routes, not fake responses.
+- Diagnostics screen checks API reachability, account session, hosted AI status, device relay, recent tasks, and offers a real agent-acknowledged Windows message test.
 - Replaced missing dashboard background image references with included SVG assets.
 
 ## Still blocked or unverified

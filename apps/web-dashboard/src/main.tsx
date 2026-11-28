@@ -10,6 +10,7 @@ import { Tasks } from "./pages/Tasks";
 import { CloudAI } from "./pages/CloudAI";
 import { DeviceWorkspace } from "./pages/Workspace";
 import { DeveloperLab } from "./pages/DeveloperLab";
+import { Diagnostics } from "./pages/Diagnostics";
 import "./styles.css";
 
 /** Every route is gated: without a valid username/password session only the sign-in screen renders. */
@@ -28,6 +29,7 @@ function Gate() {
       <Route path="/files" element={<DeviceWorkspace focus="files" />} />
       <Route path="/forge" element={<DeveloperLab mode="forge" />} />
       <Route path="/rea" element={<DeveloperLab mode="rea" />} />
+      <Route path="/diagnostics" element={<Diagnostics />} />
       <Route path="/workflows" element={<Workflows />} />
       <Route path="/memory" element={<Memory />} />
       <Route path="/logs" element={<Logs />} />
