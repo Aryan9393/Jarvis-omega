@@ -189,7 +189,11 @@ jobs:
             dist/win/bin/JARVIS-Desktop.exe
             dist/JARVIS-Uninstall.exe
       - name: Publish release (download link for users)
+        id: publish_release
         if: github.event_name == 'push'
+        # Repository policy may deny release writes even when the workflow has
+        # contents:write. The verified Actions artifact remains available.
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.4.0' }}
@@ -210,3 +214,7 @@ jobs:
 
             New in 1.4.0: independent native Master desktop, real command-line client, Supabase backend migration source, and InfinityFree frontend packaging. Hosted ChatGPT OAuth still requires a real approved client and a successful Supabase deployment; no provider is simulated.
             Windows SmartScreen may warn (not code-signed yet): "More info → Run anyway".
+      - name: Surface release publishing restrictions
+        if: steps.publish_release.outcome == 'failure'
+        shell: pwsh
+        run: Write-Warning "GitHub denied Release creation. Installers were uploaded as the JARVIS-installers Actions artifact; configure repository Actions write permissions to enable public Release downloads."
